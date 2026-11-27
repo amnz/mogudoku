@@ -1,0 +1,39 @@
+# --- Godot ---
+# エンジンが生成するインポートキャッシュ・クラスキャッシュ
+.godot/
+# GdUnit4 のテストレポート（AGENTS.md: コミットしない）
+app/reports/
+
+
+# --- Python / uv ---
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+dist/
+# uv.lock はアプリケーションのため意図的にコミットする（ここでは除外しない）
+
+# --- OS / エディタ ---
+.DS_Store
+Thumbs.db
+*.swp
+
+# 書き出した APK / AAB。
+/build/
+
+# Android ビルドテンプレート（プロジェクト > Android ビルドテンプレートをインストール で生成）。
+# 生成物で、いつでも作り直せる。AndroidManifest を手で足す運用に変えるなら外すこと
+# （今は AdMob プラグインが書き出し時に注入するので、手を入れる必要はない）。
+app/android/
+
+# 署名鍵。リポジトリの外（%USERPROFILE%\.keys\）に置く運用だが、
+# 取り違えてここへ置いてしまったときのための保険。
+*.keystore
+*.jks
+*.p12
+
+# build-stage-set のプール（生成の途中経過。再開に使う。コミットしない）
+tools/pool*/
