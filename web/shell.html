@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+	<meta name="theme-color" content="#8FD18E">
+	<meta name="apple-mobile-web-app-capable" content="yes">
+	<meta name="apple-mobile-web-app-status-bar-style" content="default">
+	<meta name="apple-mobile-web-app-title" content="モグドク">
+	<meta name="description" content="正六角形（ハニカム）草原 × 3方向ルールのオリジナルもぐらロジックパズル「モグドク」">
+	<title>$GODOT_PROJECT_NAME — ハニカム草原のもぐらパズル</title>
+	<style>
+		* {
+			box-sizing: border-box;
+			-webkit-tap-highlight-color: transparent;
+		}
+		html, body {
+			margin: 0;
+			padding: 0;
+			width: 100%;
+			height: 100%;
+			overflow: hidden;
+			touch-action: none;
+			user-select: none;
+			-webkit-user-select: none;
+			-webkit-touch-callout: none;
+			font-family: "Hiragino Maru Gothic ProN", "Yu Gothic UI", "Meiryo", system-ui, -apple-system, sans-serif;
+		}
+		body {
+			display: flex;
+			align-items: center;
+			justify-content: center;
+			background:
+				radial-gradient(circle at 20% 20%, rgba(255, 255, 255, 0.55) 0%, transparent 45%),
+				radial-gradient(circle at 82% 78%, rgba(143, 209, 142, 0.35) 0%, transparent 50%),
+				linear-gradient(160deg, #DDF2FA 0%, #E9F5DF 48%, #FAF5EE 100%);
+		}
+		#game-frame {
+			position: relative;
+			width: min(calc(min(94dvh, 920px) * 9 / 19.2), 94vw);
+			height: min(94dvh, 920px);
+			border-radius: 28px;
+			overflow: hidden;
+			background: #9FD472;
+			border: 4px solid #FFFFFF;
+			box-shadow: 0 22px 54px rgba(74, 53, 43, 0.22), 0 4px 12px rgba(74, 53, 43, 0.10);
+		}
+		/* Edge-to-edge full screen on smartphones */
+		@media (max-width: 600px), (pointer: coarse) and (max-aspect-ratio: 3/4) {
+			body {
+				background: #9FD472;
+			}
+			#game-frame {
+				width: 100vw;
+				height: 100dvh;
+				border-radius: 0;
+				border: 0;
+				box-shadow: none;
+			}
+		}
+		#canvas {
+			display: block;
+			width: 100%;
+			height: 100%;
+			outline: none;
+			touch-action: none;
+		}
+		#status {
+			position: absolute;
+			inset: 0;
+			display: flex;
+			flex-direction: column;
+			align-items: center;
+			justify-content: center;
+			gap: 14px;
+			padding: 28px;
+			background: linear-gradient(180deg, #BBE8F9 0%, #DDF4D6 52%, #A4D574 100%);
+			color: #4A352B;
+			z-index: 10;
+			transition: opacity 0.28s ease-out;
+		}
+		#status.hidden {
+			opacity: 0;
+			pointer-events: none;
+		}
+		.load-hex {
+			width: 96px;
+			height: 96px;
+			animation: floatBob 1.6s ease-in-out infinite;
+		}
+		@keyframes floatBob {
+			0%, 100% { transform: translateY(0px); }
+			50% { transform: translateY(-7px); }
+		}
+		.load-title {
+			font-size: 28px;
+			font-weight: 800;
+			letter-spacing: 0.06em;
+			color: #4A352B;
+			text-shadow: 0 2px 0 rgba(255, 255, 255, 0.85);
+		}
+		.load-sub {
+			font-size: 13px;
+			font-weight: 700;
+			color: #5C4336;
+			background: rgba(255, 253, 249, 0.88);
+			border: 2px solid #E8DAC5;
+			border-radius: 999px;
+			padding: 4px 14px;
+		}
+		.prog-wrap {
+			width: min(260px, 78%);
+			display: flex;
+			flex-direction: column;
+			align-items: center;
+			gap: 6px;
+			margin-top: 6px;
+		}
+		.prog-track {
+			width: 100%;
+			height: 14px;
+			border-radius: 999px;
+			background: rgba(255, 253, 249, 0.92);
+			border: 2px solid #FFFFFF;
+			padding: 2px;
+			box-shadow: 0 3px 10px rgba(74, 53, 43, 0.14);
+			overflow: hidden;
+		}
+		#prog-bar {
+			width: 4%;
+			height: 100%;
+			border-radius: 999px;
+			background: linear-gradient(90deg, #62B886 0%, #4BA384 100%);
+			transition: width 0.12s ease-out;
+		}
+		#prog-pct {
+			font-size: 12px;
+			font-weight: 800;
+			color: #4A352B;
+		}
+		#status-notice {
+			display: none;
+			background: rgba(255, 250, 246, 0.96);
+			border: 2px solid #E55353;
+			color: #6B2323;
+			border-radius: 16px;
+			padding: 14px 16px;
+			font-size: 13px;
+			font-weight: 700;
+			line-height: 1.5;
+			text-align: center;
+			max-width: 90%;
+		}
+	</style>
+	$GODOT_HEAD_INCLUDE
+</head>
+<body>
+	<div id="game-frame">
+		<canvas id="canvas">お使いのブラウザは WebGL Canvas に対応していません。</canvas>
+
+		<noscript>
+			<div style="padding:24px;text-align:center;color:#4A352B;font-weight:700;">
+				モグドクを遊ぶには JavaScript を有効にしてください。
+			</div>
+		</noscript>
+
+		<div id="status">
+			<svg class="load-hex" viewBox="-60 -60 120 120" aria-hidden="true">
+				<polygon points="0,-50 43.3,-25 43.3,25 0,50 -43.3,25 -43.3,-25" fill="#64A863" transform="translate(0,5)"/>
+				<polygon points="0,-50 43.3,-25 43.3,25 0,50 -43.3,25 -43.3,-25" fill="#8FD18E" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round"/>
+				<circle cx="0" cy="-2" r="21" fill="#FFFDF9"/>
+				<circle cx="-7" cy="-4" r="3" fill="#4A352B"/>
+				<circle cx="7" cy="-4" r="3" fill="#4A352B"/>
+				<ellipse cx="0" cy="3" rx="6" ry="4" fill="#F2949C"/>
+			</svg>
+			<div class="load-title">モグドク</div>
+			<div class="load-sub" id="load-caption">ハニカム草原をじゅんびちゅう...</div>
+			<div class="prog-wrap" id="prog-wrap">
+				<div class="prog-track"><div id="prog-bar"></div></div>
+				<div id="prog-pct">0%</div>
+			</div>
+			<div id="status-notice"></div>
+		</div>
+	</div>
+
+	<script src="$GODOT_URL"></script>
+	<script>
+const GODOT_CONFIG = $GODOT_CONFIG;
+const GODOT_THREADS_ENABLED = $GODOT_THREADS_ENABLED;
+
+(function () {
+	const frame = document.getElementById('game-frame');
+	const canvas = document.getElementById('canvas');
+	const statusOverlay = document.getElementById('status');
+	const progWrap = document.getElementById('prog-wrap');
+	const progBar = document.getElementById('prog-bar');
+	const progPct = document.getElementById('prog-pct');
+	const loadCaption = document.getElementById('load-caption');
+	const statusNotice = document.getElementById('status-notice');
+
+	// Prevent right-click menu on canvas so PC right-click digs moles cleanly
+	canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+	// Crisp HiDPI sizing locked to #game-frame (full-screen on mobile, portrait phone frame on PC)
+	function syncCanvasSize() {
+		const rect = frame.getBoundingClientRect();
+		const dpr = Math.min(window.devicePixelRatio || 1, 3);
+		const w = Math.max(1, Math.round(rect.width * dpr));
+		const h = Math.max(1, Math.round(rect.height * dpr));
+		if (canvas.width !== w || canvas.height !== h) {
+			canvas.width = w;
+			canvas.height = h;
+		}
+	}
+	syncCanvasSize();
+	if (typeof ResizeObserver !== 'undefined') {
+		new ResizeObserver(syncCanvasSize).observe(frame);
+	}
+	window.addEventListener('resize', syncCanvasSize);
+
+	// Use policy 0 so Godot follows our HiDPI canvas.width / canvas.height directly
+	GODOT_CONFIG['canvasResizePolicy'] = 0;
+	GODOT_CONFIG['canvas'] = canvas;
+
+	const engine = new Engine(GODOT_CONFIG);
+
+	function showError(err) {
+		console.error(err);
+		progWrap.style.display = 'none';
+		loadCaption.style.display = 'none';
+		statusNotice.style.display = 'block';
+		statusNotice.textContent = (err instanceof Error ? err.message : String(err || '起動に失敗しました。'));
+	}
+
+	const missing = Engine.getMissingFeatures({ threads: GODOT_THREADS_ENABLED });
+	if (missing.length !== 0) {
+		showError('お使いのブラウザは必要な機能に対応していません:\n' + missing.join(', '));
+		return;
+	}
+
+	engine.startGame({
+		'onProgress': function (current, total) {
+			if (current > 0 && total > 0) {
+				const pct = Math.min(100, Math.round((current / total) * 100));
+				progBar.style.width = Math.max(4, pct) + '%';
+				progPct.textContent = pct + '%';
+				if (pct >= 99) {
+					loadCaption.textContent = 'もうすぐはじまるよ！';
+				}
+			}
+		},
+	}).then(() => {
+		syncCanvasSize();
+		statusOverlay.classList.add('hidden');
+		setTimeout(() => {
+			if (statusOverlay.parentNode) {
+				statusOverlay.remove();
+			}
+		}, 320);
+	}, showError);
+}());
+	</script>
+</body>
+</html>

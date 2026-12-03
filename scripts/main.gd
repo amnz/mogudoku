@@ -2286,7 +2286,10 @@ func _build_game_view() -> void:
 
 	# Operation Hint
 	var op_hint := Label.new()
-	op_hint.text = "タップ / なぞる：草をふむ   ｜   長押し：モグラを引っこ抜く"
+	if OS.has_feature("web") and not OS.has_feature("web_android") and not OS.has_feature("web_ios"):
+		op_hint.text = "クリック/ドラッグ：草をふむ   ｜   長押し/右クリック：モグラ"
+	else:
+		op_hint.text = "タップ / なぞる：草をふむ   ｜   長押し：モグラを引っこ抜く"
 	op_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	op_hint.add_theme_font_size_override("font_size", 12)
 	op_hint.add_theme_color_override("font_color", TEXT_MUTED)
@@ -2531,9 +2534,20 @@ func _launch_hex_generation(radius: int, seed_val: int) -> void:
 	is_generating = true
 	loading_overlay.visible = true
 	gen_result = {}
-	gen_task_id = WorkerThreadPool.add_task(func():
-		gen_result = HexBoardGenerator.generate(radius, seed_val)
-	)
+	if OS.has_feature("web"):
+		call_deferred("_generate_board_sync", radius, seed_val)
+	else:
+		gen_task_id = WorkerThreadPool.add_task(func():
+			gen_result = HexBoardGenerator.generate(radius, seed_val)
+		)
+
+
+func _generate_board_sync(radius: int, seed_val: int) -> void:
+	await get_tree().process_frame
+	var puzzle: Dictionary = HexBoardGenerator.generate(radius, seed_val)
+	is_generating = false
+	loading_overlay.visible = false
+	_on_board_generated(puzzle)
 
 
 func _on_board_generated(puzzle: Dictionary) -> void:

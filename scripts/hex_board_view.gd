@@ -439,6 +439,12 @@ func _gui_input(event: InputEvent) -> void:
 
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_RIGHT and mb.pressed:
+			var rcid: int = _pos_to_cell(mb.position, false)
+			if rcid >= 0:
+				_trigger_long_press(rcid)
+				accept_event()
+			return
 		if mb.button_index == MOUSE_BUTTON_LEFT:
 			if mb.pressed:
 				var cid: int = _pos_to_cell(mb.position, false)

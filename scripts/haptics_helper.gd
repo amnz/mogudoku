@@ -45,6 +45,9 @@ static func _ensure_init() -> void:
 
 static func vibrate(duration_ms: int, amplitude: int = -1) -> void:
 	var ms: int = maxi(1, duration_ms)
+	if OS.has_feature("web"):
+		JavaScriptBridge.eval("if(typeof navigator!=='undefined'&&navigator.vibrate){navigator.vibrate(%d);}" % ms, true)
+		return
 	_ensure_init()
 	if _android_vibrator != null:
 		if _use_vib_effect and _vib_effect_cls != null:
