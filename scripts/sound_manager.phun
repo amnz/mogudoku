@@ -1,0 +1,91 @@
+<?php
+
+class SoundManager extends Node
+{
+    public bool $enabled = true;
+
+    /** @var GDDictionary<string, mixed> */
+    public GDDictionary|array $streams = [];
+
+    /** @var GDArray<AudioStreamPlayer> */
+    public GDArray|array $players = [];
+
+    public int $next_player_idx = 0;
+    public ?RandomNumberGenerator $rng = null;
+
+    public function _ready(): void
+    {
+        $this->rng = new RandomNumberGenerator();
+        $this->rng->randomize();
+
+        /** @var GDArray<string> $sfx_names */
+        $sfx_names = [
+            'tap_cross',
+            'erase_cross',
+            'mole_pop',
+            'mole_hide',
+            'error',
+            'undo',
+            'ui_click',
+            'clear',
+        ];
+        foreach ($sfx_names as $sfx_name) {
+            $path = sprintf('res://assets/sfx/%s.wav', $sfx_name);
+            if (ResourceLoader::exists($path)) {
+                $this->streams[$sfx_name] = load($path);
+            }
+        }
+
+        for ($_i = 0; $_i < 6; $_i++) {
+            $p = new AudioStreamPlayer();
+            $this->add_child($p);
+            $this->players->append($p);
+        }
+    }
+
+    public function play(string $sfx_name, float $pitch_jitter = 0.0): void
+    {
+        if (!$this->enabled) {
+            return;
+        }
+        if (!$this->streams->has($sfx_name)) {
+            return;
+        }
+        /** @var ?AudioStream $stream */
+        $stream = $this->streams[$sfx_name];
+        if ($stream === null) {
+            return;
+        }
+        /** @var AudioStreamPlayer $p */
+        $p = $this->players[$this->next_player_idx];
+        $this->next_player_idx = ($this->next_player_idx + 1) % $this->players->size();
+        $p->stream = $stream;
+        if ($pitch_jitter > 0.0) {
+            $p->pitch_scale = 1.0 + $this->rng->randf_range(-$pitch_jitter, $pitch_jitter);
+        } else {
+            $p->pitch_scale = 1.0;
+        }
+        $p->play();
+    }
+
+    public function play_pitched(string $sfx_name, float $pitch): void
+    {
+        if (!$this->enabled) {
+            return;
+        }
+        if (!$this->streams->has($sfx_name)) {
+            return;
+        }
+        /** @var ?AudioStream $stream */
+        $stream = $this->streams[$sfx_name];
+        if ($stream === null) {
+            return;
+        }
+        /** @var AudioStreamPlayer $p */
+        $p = $this->players[$this->next_player_idx];
+        $this->next_player_idx = ($this->next_player_idx + 1) % $this->players->size();
+        $p->stream = $stream;
+        $p->pitch_scale = clampf($pitch, 0.5, 2.2);
+        $p->play();
+    }
+}

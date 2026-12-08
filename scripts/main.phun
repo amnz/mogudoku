@@ -1,0 +1,3331 @@
+<?php
+
+class Main extends Control
+{
+    public const Color BG_COLOR = new Color('#FAF5EE');
+    public const Color CARD_COLOR = new Color('#FFFFFF');
+    public const Color TEXT_DARK = new Color('#4A352B');
+    public const Color TEXT_MUTED = new Color('#8F786C');
+    public const Color ACCENT_BROWN = new Color('#8C5E46');
+    public const Color ACCENT_TEAL = new Color('#5A9E8F');
+    public const Color ACCENT_GREEN = new Color('#62B078');
+    public const Color ACCENT_ORANGE = new Color('#E5935A');
+    public const Color ACCENT_RED = new Color('#E55353');
+    public const Color ACCENT_SOFT = new Color('#F0E6DA');
+
+    /** @var GDArray<int> */
+    public const array AVAILABLE_HEX_RADII = [2, 3, 4, 5];
+
+    /** @var GDArray<string> */
+    public const array MOLE_QUOTES = [
+        "3方向の直線に1匹ずつ\nモグラがかくれているよ！",
+        "盤面の上のガイドボタンを\n押すと列が見やすいよ！",
+        "草をなぞると一気に\nふみつぶせて気持ちいいよ！",
+        "ここだ！ってマスを長押しで\nぼくを引っこ抜いてね！",
+        "ハニカム草原はぽかぽかで\nおひるね日和だなぁ〜",
+    ];
+
+    public ?StatsManager $stats = null;
+    public ?SoundManager $sfx = null;
+
+    public int $current_screen = Screen::SPLASH;
+    public int $current_mode = GameMode::FREE;
+    public int $current_hex_radius = 3;
+    public int $current_stage_id = 1;
+    public string $current_daily_key = '';
+    public int $current_daily_year = 2026;
+    public int $current_daily_month = 12;
+    public int $current_daily_day = 1;
+    public bool $daily_launched_from_calendar = false;
+
+    public float $elapsed_time = 0.0;
+    public bool $timer_running = false;
+    public int $mistakes_this_game = 0;
+    public bool $is_generating = false;
+    public int $gen_task_id = -1;
+    public GDDictionary|array $gen_result = [];
+    public float $title_anim_time = 0.0;
+    public float $title_mole_jump_y = 0.0;
+    public int $title_mole_quote_idx = -1;
+    public float $splash_elapsed = 0.0;
+    public bool $splash_done = false;
+    public bool $checked_first_howto = false;
+
+    public ?Font $font_bold = null;
+    public ?Font $font_extrabold = null;
+
+    public ?Texture2D $tex_mole_happy = null;
+    public ?Texture2D $tex_mole_panic = null;
+    public ?Texture2D $tex_mole_sil = null;
+    public ?Texture2D $tex_home_bg = null;
+    public ?Texture2D $tex_title_logo = null;
+
+    public ?Control $splash_view = null;
+    public ?VBoxContainer $splash_content = null;
+    public ?TextureRect $splash_mole_rect = null;
+    public ?Label $splash_hint_lbl = null;
+    public ?Control $title_view = null;
+    public ?Control $stages_view = null;
+    public ?Control $daily_calendar_view = null;
+    public ?Control $game_view = null;
+    public ?ColorRect $loading_overlay = null;
+    public ?Control $modal_layer = null;
+
+    public ?Control $title_home_bg = null;
+    public ?Control $title_mole_anchor = null;
+    public ?VBoxContainer $title_bubble_anchor = null;
+    public ?TextureRect $title_mole_rect = null;
+    public float $title_mole_base_y = 0.0;
+    public ?Label $title_speech_lbl = null;
+    public ?Label $title_stage_pill_lbl = null;
+    public ?Label $title_streak_pill_lbl = null;
+    public ?HexClusterPicker $hex_cluster_picker = null;
+
+    public ?Label $stages_progress_lbl = null;
+    public ?ScrollContainer $stages_scroll = null;
+    public ?HexStageMap $hex_stage_map = null;
+
+    /** @var GDArray<Button> */
+    public GDArray|array $stage_tier_btns = [];
+    public int $stage_active_biome = -1;
+    public ?Tween $stages_scroll_tween = null;
+
+    public int $cal_view_year = 2026;
+    public int $cal_view_month = 12;
+    public int $cal_selected_day = 1;
+    public bool $cal_celebrate_mode = false;
+    public GDDictionary|array $cal_celebrate_summary = [];
+    public ?PanelContainer $cal_streak_panel = null;
+    public ?Label $cal_streak_lbl = null;
+    public ?Label $cal_month_title_lbl = null;
+    public ?Label $cal_month_count_lbl = null;
+    public ?Control $cal_prog_fill_ctrl = null;
+    public float $cal_prog_ratio = 0.0;
+
+    /** @var GDArray<Label> */
+    public GDArray|array $cal_milestone_lbls = [];
+    public ?Label $cal_nav_month_lbl = null;
+    public ?Button $cal_next_month_btn = null;
+    public ?HexCalendarView $hex_calendar_view = null;
+    public ?PanelContainer $cal_detail_card = null;
+    public ?Label $cal_detail_date_lbl = null;
+    public ?PanelContainer $cal_detail_tag_panel = null;
+    public ?Label $cal_detail_tag_lbl = null;
+    public ?Label $cal_detail_left_lbl = null;
+    public ?Label $cal_detail_right_lbl = null;
+    public ?Button $cal_detail_home_btn = null;
+    public ?Button $cal_detail_play_btn = null;
+
+    public ?HexBoardView $hex_board_view = null;
+
+    /** @var GDArray<Button> */
+    public GDArray|array $hex_guide_btns = [];
+
+    /** @var GDArray<Control> */
+    public GDArray|array $hex_guide_icons = [];
+    public ?Button $mode_btn = null;
+    public ?Label $mode_btn_lbl = null;
+    public ?Label $timer_label = null;
+    public ?PanelContainer $mistake_badge = null;
+    public ?Control $mistake_icon = null;
+    public ?Label $mistake_label = null;
+    public ?Button $undo_btn = null;
+    public ?Control $undo_icon = null;
+    public ?Label $undo_lbl = null;
+    public ?Button $clear_x_btn = null;
+    public ?Control $clear_x_icon = null;
+    public ?Label $clear_x_lbl = null;
+    public ?Button $auto_x_btn = null;
+    public ?Control $auto_x_icon = null;
+    public ?Label $auto_x_lbl = null;
+    public ?Button $new_board_btn = null;
+    public ?Control $new_board_icon = null;
+    public ?Label $new_board_lbl = null;
+    public ?HBoxContainer $indicator_hbox = null;
+
+    public function _ready(): void
+    {
+        $this->stats = new StatsManager();
+        $this->stats->load_data();
+        $this->current_hex_radius = (int) $this->stats->get_setting('last_hex_radius', 3);
+        if (!self::AVAILABLE_HEX_RADII->has($this->current_hex_radius)) {
+            $this->current_hex_radius = 3;
+        }
+
+        $this->sfx = new SoundManager();
+        $this->sfx->enabled = (bool) $this->stats->get_setting('sfx', true);
+        $this->add_child($this->sfx);
+
+        if (ResourceLoader::exists('res://assets/fonts/MPLUSRounded1c-Bold.ttf')) {
+            $this->font_bold = load('res://assets/fonts/MPLUSRounded1c-Bold.ttf');
+        }
+        if (ResourceLoader::exists('res://assets/fonts/MPLUSRounded1c-ExtraBold.ttf')) {
+            $this->font_extrabold = load('res://assets/fonts/MPLUSRounded1c-ExtraBold.ttf');
+        }
+
+        $this->tex_mole_happy = load('res://assets/mole_happy.png');
+        $this->tex_mole_panic = load('res://assets/mole_panic.png');
+        $this->tex_mole_sil = load('res://assets/mole_silhouette.png');
+        if (ResourceLoader::exists('res://assets/home_bg_meadow.jpg')) {
+            $this->tex_home_bg = load('res://assets/home_bg_meadow.jpg');
+        }
+        if (ResourceLoader::exists('res://assets/title_logo.png')) {
+            $this->tex_title_logo = load('res://assets/title_logo.png');
+        }
+
+        $this->_apply_cozy_theme();
+        $this->_build_root_ui();
+        $this->_refresh_title_ui();
+        $this->_switch_screen(Screen::SPLASH, false);
+        $this->_play_splash_intro();
+    }
+
+    public function _process(float $delta): void
+    {
+        if ($this->current_screen === Screen::SPLASH && !$this->splash_done) {
+            $this->splash_elapsed += $delta;
+            if ($this->splash_mole_rect !== null) {
+                $this->splash_mole_rect->position->y = 26.0 + sin($this->splash_elapsed * 4.2) * 5.0;
+            }
+            if ($this->splash_hint_lbl !== null) {
+                $this->splash_hint_lbl->modulate->a = 0.55 + 0.30 * (0.5 + 0.5 * sin($this->splash_elapsed * 4.0));
+            }
+            if ($this->splash_elapsed >= 1.45) {
+                $this->_finish_splash();
+            }
+        }
+
+        if ($this->current_screen === Screen::TITLE && $this->title_mole_rect !== null) {
+            $this->title_anim_time += $delta;
+            $bob = sin($this->title_anim_time * 3.1) * 4.5;
+            $this->title_mole_rect->position->y = $this->title_mole_base_y + $bob + $this->title_mole_jump_y;
+        }
+
+        if ($this->current_screen === Screen::STAGES && $this->stages_scroll !== null && $this->hex_stage_map !== null) {
+            $active_b = $this->hex_stage_map->get_active_biome_for_scroll((float) $this->stages_scroll->scroll_vertical);
+            if ($active_b !== $this->stage_active_biome) {
+                $this->_refresh_stage_tier_tabs($active_b);
+            }
+        }
+
+        if ($this->current_screen === Screen::GAME && $this->timer_running && !$this->is_generating) {
+            $this->elapsed_time += $delta;
+            $this->timer_label->text = StatsManager::format_time($this->elapsed_time);
+        }
+
+        if ($this->is_generating && $this->gen_task_id !== -1) {
+            if (WorkerThreadPool::is_task_completed($this->gen_task_id)) {
+                WorkerThreadPool::wait_for_task_completion($this->gen_task_id);
+                $this->gen_task_id = -1;
+                $this->is_generating = false;
+                $this->loading_overlay->visible = false;
+                $this->_on_board_generated($this->gen_result);
+            }
+        }
+    }
+
+    public function _notification(int $what): void
+    {
+        if ($what === NOTIFICATION_APPLICATION_PAUSED || $what === NOTIFICATION_APPLICATION_FOCUS_OUT) {
+            $this->timer_running = false;
+        } elseif ($what === NOTIFICATION_APPLICATION_RESUMED || $what === NOTIFICATION_APPLICATION_FOCUS_IN) {
+            if ($this->current_screen === Screen::GAME && $this->hex_board_view !== null && !$this->hex_board_view->is_solved && !$this->is_generating && $this->modal_layer->get_child_count() === 0) {
+                $this->timer_running = true;
+            }
+        } elseif ($what === NOTIFICATION_WM_GO_BACK_REQUEST) {
+            if ($this->modal_layer->get_child_count() > 0) {
+                $this->_close_modals();
+            } elseif ($this->current_screen === Screen::SPLASH) {
+                $this->_finish_splash();
+            } elseif ($this->current_screen === Screen::GAME) {
+                if ($this->current_mode === GameMode::STAGE) {
+                    $this->_open_stages_screen();
+                } elseif ($this->current_mode === GameMode::DAILY && $this->daily_launched_from_calendar) {
+                    $this->_open_daily_calendar(false);
+                } else {
+                    $this->_go_to_title();
+                }
+            } elseif ($this->current_screen === Screen::STAGES || $this->current_screen === Screen::DAILY_CALENDAR) {
+                $this->_go_to_title();
+            }
+        }
+    }
+
+    private function _apply_cozy_theme(): void
+    {
+        $t = new Theme();
+        if ($this->font_bold !== null) {
+            $t->default_font = $this->font_bold;
+        } else {
+            $sys_font = new SystemFont();
+            $sys_font->font_names = new PackedStringArray([
+                'Hiragino Maru Gothic ProN',
+                'Hiragino Sans',
+                'Noto Sans CJK JP',
+                'Noto Sans JP',
+                'Yu Gothic UI',
+                'Meiryo',
+                'Roboto',
+                'sans-serif',
+            ]);
+            $t->default_font = $sys_font;
+        }
+        $t->default_font_size = 18;
+        $this->theme = $t;
+    }
+
+    private function _apply_extrabold(Control $ctrl): void
+    {
+        if ($this->font_extrabold !== null) {
+            $ctrl->add_theme_font_override('font', $this->font_extrabold);
+        }
+    }
+
+    private function _make_pill_style(Color $bg, int $radius = 18, bool $shadow = true, Color $border_col = new Color(0, 0, 0, 0), int $border_w = 0): StyleBoxFlat
+    {
+        $sb = new StyleBoxFlat();
+        $sb->bg_color = $bg;
+        $sb->set_corner_radius_all($radius);
+        if ($shadow) {
+            $sb->shadow_color = new Color(0.28, 0.18, 0.12, 0.13);
+            $sb->shadow_size = 8;
+            $sb->shadow_offset = new Vector2(0, 3);
+        }
+        if ($border_w > 0) {
+            $sb->border_color = $border_col;
+            $sb->set_border_width_all($border_w);
+        }
+        $sb->content_margin_left = 12;
+        $sb->content_margin_right = 12;
+        $sb->content_margin_top = 9;
+        $sb->content_margin_bottom = 9;
+        return $sb;
+    }
+
+    private function _style_button(Button $btn, Color $bg, Color $text_col = self::TEXT_DARK, int $radius = 18, Color $border_col = new Color(0, 0, 0, 0), int $border_w = 0): void
+    {
+        $btn->add_theme_stylebox_override('normal', $this->_make_pill_style($bg, $radius, true, $border_col, $border_w));
+        $btn->add_theme_stylebox_override('hover', $this->_make_pill_style($bg->lightened(0.04), $radius, true, $border_col, $border_w));
+        $btn->add_theme_stylebox_override('pressed', $this->_make_pill_style($bg->darkened(0.06), $radius, false, $border_col, $border_w));
+        $btn->add_theme_stylebox_override('disabled', $this->_make_pill_style($bg->lerp(self::BG_COLOR, 0.5), $radius, false));
+        $btn->add_theme_stylebox_override('focus', new StyleBoxEmpty());
+        $btn->add_theme_color_override('font_color', $text_col);
+        $btn->add_theme_color_override('font_hover_color', $text_col);
+        $btn->add_theme_color_override('font_pressed_color', $text_col);
+        $btn->add_theme_color_override('font_disabled_color', self::TEXT_MUTED->lerp(self::BG_COLOR, 0.4));
+    }
+
+    private function _build_root_ui(): void
+    {
+        $bg = new Control();
+        $bg->set_anchors_preset(Control::PRESET_FULL_RECT);
+        $bg->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+        $bg_cb = $this->_draw_bg_honeycomb(...);
+        $bg->draw->connect($bg_cb->bind($bg));
+        $this->add_child($bg);
+
+        $this->_build_splash_view();
+        $this->_build_title_view();
+        $this->_build_stages_view();
+        $this->_build_daily_calendar_view();
+        $this->_build_game_view();
+
+        $this->loading_overlay = new ColorRect();
+        $this->loading_overlay->color = new Color(0.98, 0.96, 0.93, 0.86);
+        $this->loading_overlay->set_anchors_preset(Control::PRESET_FULL_RECT);
+        $this->loading_overlay->visible = false;
+        $this->add_child($this->loading_overlay);
+
+        $load_lbl = new Label();
+        $load_lbl->text = 'ハニカム草原をほっています...';
+        $load_lbl->set_anchors_preset(Control::PRESET_CENTER);
+        $load_lbl->horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER;
+        $load_lbl->add_theme_font_size_override('font_size', 19);
+        $load_lbl->add_theme_color_override('font_color', self::TEXT_DARK);
+        $this->_apply_extrabold($load_lbl);
+        $this->loading_overlay->add_child($load_lbl);
+
+        $this->modal_layer = new Control();
+        $this->modal_layer->set_anchors_preset(Control::PRESET_FULL_RECT);
+        $this->modal_layer->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+        $this->add_child($this->modal_layer);
+    }
+
+    private function _draw_cover_texture(Control $c, ?Texture2D $tex, float $top_crop_ratio = 0.0, float $v_align = 0.5): void
+    {
+        if ($tex === null) {
+            return;
+        }
+        $ts = $tex->get_size();
+        if ($ts->x <= 0.0 || $ts->y <= 0.0 || $c->size->x <= 0.0 || $c->size->y <= 0.0) {
+            return;
+        }
+        $shift_y = $c->size->y * $top_crop_ratio;
+        $avail_w = $c->size->x;
+        $avail_h = $c->size->y + $shift_y;
+        $scale_f = maxf($avail_w / $ts->x, $avail_h / $ts->y);
+        $draw_w = $ts->x * $scale_f;
+        $draw_h = $ts->y * $scale_f;
+        $dx = ($avail_w - $draw_w) * 0.5;
+        $dy = -$shift_y + ($avail_h - $draw_h) * $v_align;
+        $c->draw_texture_rect($tex, new Rect2($dx, $dy, $draw_w, $draw_h), false);
+    }
+
+    private function _draw_bg_honeycomb(Control $c): void
+    {
+        $c->draw_rect(new Rect2(Vector2::ZERO, $c->size), self::BG_COLOR);
+        // Subtle decorative honeycomb watermark pattern
+        $r = 34.0;
+        $dx = $r * 1.7320508;
+        $dy = $r * 1.5;
+        /** @var Color $line_col */
+        $line_col = new Color(0.76, 0.68, 0.59, 0.16);
+        /** @var GDArray<Color> $accent_cols */
+        $accent_cols = collect([
+            new Color('#8FD18E', 0.12),
+            new Color('#F7D46B', 0.12),
+            new Color('#7DC4E8', 0.11),
+            new Color('#F5A3B7', 0.11),
+        ]);
+        $rows = (int) ceilf($c->size->y / $dy) + 2;
+        $cols = (int) ceilf($c->size->x / $dx) + 2;
+        for ($row = -1; $row < $rows; $row++) {
+            for ($col = -1; $col < $cols; $col++) {
+                $cx = (float) $col * $dx + (($row % 2 !== 0) ? $dx * 0.5 : 0.0);
+                $cy = (float) $row * $dy;
+                /** @var Vector2 $center */
+                $center = new Vector2($cx, $cy);
+                /** @var PackedVector2Array $pts */
+                $pts = new PackedVector2Array();
+                $pts->resize(7);
+                for ($k = 0; $k < 6; $k++) {
+                    $ang = deg_to_rad(60.0 * (float) $k - 30.0);
+                    $pts[$k] = $center + new Vector2(cos($ang) * $r, sin($ang) * $r);
+                }
+                $pts[6] = $pts[0];
+
+                // Soft pastel corner hexes for cozy meadow framing
+                $h_hash = absi($row * 31 + $col * 17);
+                $near_edge = ($row <= 1 || $row >= $rows - 3 || $col <= 0 || $col >= $cols - 2);
+                if ($near_edge && ($h_hash % 5 === 0)) {
+                    $c->draw_colored_polygon($pts->slice(0, 6), $accent_cols[$h_hash % $accent_cols->size()]);
+                }
+                $c->draw_polyline($pts, $line_col, 1.2, true);
+            }
+        }
+    }
+
+    // =========================================================================
+    // SCREEN 0: SPLASH (Launch Brand Screen)
+    // =========================================================================
+    private function _build_splash_view(): void
+    {
+        $this->splash_view = new Control();
+        $this->splash_view->set_anchors_preset(Control::PRESET_FULL_RECT);
+        $this->splash_view->mouse_filter = Control::MOUSE_FILTER_STOP;
+        $this->splash_view->gui_input->connect(function (InputEvent $ev): void {
+            if ($ev instanceof InputEventMouseButton) {
+                /** @var InputEventMouseButton $mb */
+                $mb = $ev;
+                if ($mb->pressed) {
+                    $this->_finish_splash();
+                }
+            }
+        });
+        $this->add_child($this->splash_view);
+
+        $bg_ctrl = new Control();
+        $bg_ctrl->set_anchors_preset(Control::PRESET_FULL_RECT);
+        $bg_ctrl->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+        $bg_ctrl->draw->connect(function () use ($bg_ctrl): void {
+            $this->_draw_cover_texture($bg_ctrl, $this->tex_home_bg, 0.0, 0.5);
+            // Soft warm sunlit veil so emblem and logo stand out cleanly
+            $bg_ctrl->draw_rect(new Rect2(Vector2::ZERO, $bg_ctrl->size), new Color(1.0, 0.99, 0.96, 0.24));
+            /** @var Vector2 $glow_c */
+            $glow_c = new Vector2($bg_ctrl->size->x * 0.5, $bg_ctrl->size->y * 0.44);
+            for ($k = 0; $k < 5; $k++) {
+                $gr = $bg_ctrl->size->x * (0.28 + (float) $k * 0.12);
+                $bg_ctrl->draw_circle($glow_c, $gr, new Color(1.0, 0.99, 0.95, 0.045));
+            }
+        });
+        $this->splash_view->add_child($bg_ctrl);
+
+        $center_margin = new MarginContainer();
+        $center_margin->set_anchors_preset(Control::PRESET_FULL_RECT);
+        $center_margin->add_theme_constant_override('margin_bottom', 76);
+        $center_margin->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+        $this->splash_view->add_child($center_margin);
+
+        $center_wrap = new CenterContainer();
+        $center_wrap->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+        $center_margin->add_child($center_wrap);
+
+        $this->splash_content = new VBoxContainer();
+        $this->splash_content->alignment = BoxContainer::ALIGNMENT_CENTER;
+        $this->splash_content->add_theme_constant_override('separation', 12);
+        $this->splash_content->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+        $center_wrap->add_child($this->splash_content);
+
+        // Honeycomb Emblem + Mole
+        $emb_center = new CenterContainer();
+        $emb_center->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+        $this->splash_content->add_child($emb_center);
+
+        $emb_box = new Control();
+        $emb_box->custom_minimum_size = new Vector2(212, 212);
+        $emb_box->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+        $emb_cb = $this->_draw_splash_emblem(...);
+        $emb_box->draw->connect($emb_cb->bind($emb_box));
+        $emb_center->add_child($emb_box);
+
+        $this->splash_mole_rect = new TextureRect();
+        $this->splash_mole_rect->texture = $this->tex_mole_happy;
+        $this->splash_mole_rect->expand_mode = TextureRect::EXPAND_IGNORE_SIZE;
+        $this->splash_mole_rect->stretch_mode = TextureRect::STRETCH_KEEP_ASPECT_CENTERED;
+        $this->splash_mole_rect->size = new Vector2(154, 154);
+        $this->splash_mole_rect->position = new Vector2(29.0, 26.0);
+        $this->splash_mole_rect->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+        $emb_box->add_child($this->splash_mole_rect);
+
+        // Custom "モグドク" Title Logo
+        $logo_center = new CenterContainer();
+        $logo_center->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+        $this->splash_content->add_child($logo_center);
+
+        if ($this->tex_title_logo !== null) {
+            $logo_rect = new TextureRect();
+            $logo_rect->texture = $this->tex_title_logo;
+            $logo_rect->expand_mode = TextureRect::EXPAND_IGNORE_SIZE;
+            $logo_rect->stretch_mode = TextureRect::STRETCH_KEEP_ASPECT_CENTERED;
+            $logo_rect->custom_minimum_size = new Vector2(404, 162);
+            $logo_rect->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+            $logo_center->add_child($logo_rect);
+        } else {
+            $fallback_lbl = new Label();
+            $fallback_lbl->text = 'モグドク';
+            $fallback_lbl->horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER;
+            $fallback_lbl->add_theme_font_size_override('font_size', 52);
+            $fallback_lbl->add_theme_color_override('font_color', self::TEXT_DARK);
+            $this->_apply_extrabold($fallback_lbl);
+            $logo_center->add_child($fallback_lbl);
+        }
+
+        // Subtitle Pill
+        $sub_center = new CenterContainer();
+        $sub_center->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+        $this->splash_content->add_child($sub_center);
+
+        $sub_pill = new PanelContainer();
+        $sub_sb = $this->_make_pill_style(new Color(1.0, 0.99, 0.96, 0.94), 999, true, new Color('#E8DAC5'), 2);
+        $sub_sb->content_margin_left = 20;
+        $sub_sb->content_margin_right = 20;
+        $sub_sb->content_margin_top = 7;
+        $sub_sb->content_margin_bottom = 7;
+        $sub_pill->add_theme_stylebox_override('panel', $sub_sb);
+        $sub_pill->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+        $sub_center->add_child($sub_pill);
+
+        $sub_lbl = new Label();
+        $sub_lbl->text = 'ハニカム草原のもぐらパズル';
+        $sub_lbl->horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER;
+        $sub_lbl->add_theme_font_size_override('font_size', 16);
+        $sub_lbl->add_theme_color_override('font_color', new Color('#5C3A28'));
+        $this->_apply_extrabold($sub_lbl);
+        $sub_lbl->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+        $sub_pill->add_child($sub_lbl);
+
+        // Bottom skip hint
+        $this->splash_hint_lbl = new Label();
+        $this->splash_hint_lbl->text = 'タップでスキップ';
+        $this->splash_hint_lbl->set_anchors_preset(Control::PRESET_BOTTOM_WIDE);
+        $this->splash_hint_lbl->offset_top = -68;
+        $this->splash_hint_lbl->offset_bottom = -34;
+        $this->splash_hint_lbl->horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER;
+        $this->splash_hint_lbl->add_theme_font_size_override('font_size', 14);
+        $this->splash_hint_lbl->add_theme_color_override('font_color', new Color('#5C3A28'));
+        $this->_apply_extrabold($this->splash_hint_lbl);
+        $this->splash_hint_lbl->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+        $this->splash_view->add_child($this->splash_hint_lbl);
+    }
+
+    private function _draw_splash_emblem(Control $c): void
+    {
+        /** @var Vector2 $center */
+        $center = $c->size * 0.5;
+        $r = 92.0;
+        // 3D bottom lip
+        $lip_pts = self::_make_hex_pts($center + new Vector2(0.0, 7.0), $r);
+        $c->draw_colored_polygon($lip_pts, new Color('#71B870'));
+        // Main green hex face
+        $pts = self::_make_hex_pts($center, $r);
+        $c->draw_colored_polygon($pts, new Color('#8FD18E'));
+        // Crisp white outer stroke
+        /** @var PackedVector2Array $out_w */
+        $out_w = $pts->duplicate();
+        $out_w->append($pts[0]);
+        $c->draw_polyline($out_w, Color::WHITE, 6.5, true);
+        foreach ($pts as $pt) {
+            $c->draw_circle($pt, 3.2, Color::WHITE);
+        }
+        // Inner cozy brown hex outline
+        $in_pts = self::_make_hex_pts($center, $r - 8.0);
+        /** @var PackedVector2Array $in_out */
+        $in_out = $in_pts->duplicate();
+        $in_out->append($in_pts[0]);
+        $c->draw_polyline($in_out, new Color('#6B4C3B'), 3.0, true);
+        // Warm cream oval backdrop behind the mole
+        /** @var PackedVector2Array $oval */
+        $oval = new PackedVector2Array();
+        for ($i = 0; $i < 28; $i++) {
+            $a = TAU * (float) $i / 28.0;
+            $oval->append($center + new Vector2(cos($a) * 48.0, sin($a) * 54.0 - 2.0));
+        }
+        $c->draw_colored_polygon($oval, new Color('#FFFDF9'));
+    }
+
+    private function _play_splash_intro(): void
+    {
+        if ($this->splash_content === null) {
+            return;
+        }
+        $this->splash_content->pivot_offset = new Vector2(202, 190);
+        $this->splash_content->scale = new Vector2(0.86, 0.86);
+        $this->splash_content->modulate->a = 0.0;
+        $tw = $this->create_tween()->set_parallel(true);
+        $tw->tween_property($this->splash_content, 'scale', Vector2::ONE, 0.48)->set_trans(Tween::TRANS_BACK)->set_ease(Tween::EASE_OUT);
+        $tw->tween_property($this->splash_content, 'modulate:a', 1.0, 0.34)->set_ease(Tween::EASE_OUT);
+    }
+
+    private function _finish_splash(): void
+    {
+        if ($this->splash_done) {
+            return;
+        }
+        $this->splash_done = true;
+        $this->_refresh_title_ui();
+        $this->_switch_screen(Screen::TITLE, true);
+        if (!$this->checked_first_howto) {
+            $this->checked_first_howto = true;
+            if (!(bool) $this->stats->get_setting('seen_howto', false) && !$this->stats->has_any_hex_clear()) {
+                $this->stats->set_setting('seen_howto', true);
+                $this->call_deferred('_show_howto_modal');
+            }
+        }
+    }
+
+    // =========================================================================
+    // SCREEN 1: TITLE (HOME — All-Hex Pointy-Top Interlocking Meadow Layout)
+    // =========================================================================
+    private function _build_title_view(): void
+    {
+        $this->title_view = new Control();
+        $this->title_view->set_anchors_preset(Control::PRESET_FULL_RECT);
+        $this->add_child($this->title_view);
+
+        // Full-bleed meadow illustration width-fitted & vertically locked to the house horizon
+        // with seamless meadow-green gradient extension below for tall 20:9+ screens!
+        $this->title_home_bg = new Control();
+        $this->title_home_bg->set_anchors_preset(Control::PRESET_FULL_RECT);
+        $this->title_home_bg->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+        $home_bg_cb = $this->_draw_home_meadow_bg(...);
+        $this->title_home_bg->draw->connect($home_bg_cb->bind($this->title_home_bg));
+        $this->title_view->add_child($this->title_home_bg);
+
+        // Main stack (reserves bottom 84px for bottom navigation bar)
+        $margin = new MarginContainer();
+        $margin->set_anchors_preset(Control::PRESET_FULL_RECT);
+        $margin->add_theme_constant_override('margin_left', 8);
+        $margin->add_theme_constant_override('margin_right', 8);
+        $margin->add_theme_constant_override('margin_top', 42);
+        $margin->add_theme_constant_override('margin_bottom', 86);
+        $this->title_view->add_child($margin);
+
+        $vbox = new VBoxContainer();
+        $vbox->add_theme_constant_override('separation', 4);
+        $margin->add_child($vbox);
+
+        // 1. Top Status Bar (Stage stars + Daily streak pills | ? and Gear circles)
+        $top_pad = new MarginContainer();
+        $top_pad->add_theme_constant_override('margin_left', 10);
+        $top_pad->add_theme_constant_override('margin_right', 10);
+        $vbox->add_child($top_pad);
+
+        $top_bar = new HBoxContainer();
+        $top_bar->add_theme_constant_override('separation', 8);
+        $top_pad->add_child($top_bar);
+
+        $stage_pill_btn = $this->_make_top_stat_pill('star', new Color('#F5B82E'), '0 / 30', function (): void {
+            $this->sfx->play('ui_click');
+            $this->_open_stages_screen();
+        });
+        /** @var Label $stage_pill_lbl */
+        $stage_pill_lbl = $stage_pill_btn->get_meta('val_label');
+        $this->title_stage_pill_lbl = $stage_pill_lbl;
+        $top_bar->add_child($stage_pill_btn);
+
+        $streak_pill_btn = $this->_make_top_stat_pill('flame', new Color('#E57E48'), 'デイリー', function (): void {
+            $this->sfx->play('ui_click');
+            $this->_open_daily_calendar(false);
+        });
+        /** @var Label $streak_pill_lbl */
+        $streak_pill_lbl = $streak_pill_btn->get_meta('val_label');
+        $this->title_streak_pill_lbl = $streak_pill_lbl;
+        $top_bar->add_child($streak_pill_btn);
+
+        $top_spacer = new Control();
+        $top_spacer->size_flags_horizontal = Control::SIZE_EXPAND_FILL;
+        $top_spacer->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+        $top_bar->add_child($top_spacer);
+
+        $help_circle = $this->_make_top_circle_btn('help', function (): void {
+            $this->sfx->play('ui_click');
+            $this->_show_howto_modal();
+        });
+        $top_bar->add_child($help_circle);
+
+        $gear_circle = $this->_make_top_circle_btn('settings', function (): void {
+            $this->sfx->play('ui_click');
+            $this->_show_settings_modal();
+        });
+        $top_bar->add_child($gear_circle);
+
+        // 2. Full-Height Unified 7-Hex Stage + Right-Side Interactive Mole Diorama
+        $stage_layer = new Control();
+        $stage_layer->size_flags_horizontal = Control::SIZE_EXPAND_FILL;
+        $stage_layer->size_flags_vertical = Control::SIZE_EXPAND_FILL;
+        $stage_layer->mouse_filter = Control::MOUSE_FILTER_PASS;
+        $vbox->add_child($stage_layer);
+
+        $this->hex_cluster_picker = new HexClusterPicker();
+        $this->hex_cluster_picker->set_anchors_preset(Control::PRESET_FULL_RECT);
+        $this->hex_cluster_picker->last_radius = $this->current_hex_radius;
+        $this->hex_cluster_picker->daily_selected->connect(function (): void {
+            $this->sfx->play('ui_click');
+            if ($this->stats->is_today_daily_cleared()) {
+                $this->_open_daily_calendar(false);
+            } else {
+                $this->_start_daily_game();
+            }
+        });
+        $this->hex_cluster_picker->stage_selected->connect(function (): void {
+            $this->sfx->play('ui_click');
+            $this->_open_stages_screen();
+        });
+        $this->hex_cluster_picker->size_selected->connect(function (int $rad): void {
+            $this->sfx->play('ui_click');
+            $this->_start_free_game($rad);
+        });
+        $this->hex_cluster_picker->item_rect_changed->connect(function (): void {
+            $this->_sync_title_diorama_positions();
+        });
+        $stage_layer->add_child($this->hex_cluster_picker);
+
+        // Speech bubble centered cleanly above the right-side interactive mole
+        $this->title_bubble_anchor = new VBoxContainer();
+        $this->title_bubble_anchor->alignment = BoxContainer::ALIGNMENT_END;
+        $this->title_bubble_anchor->add_theme_constant_override('separation', 0);
+        $this->title_bubble_anchor->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+        $stage_layer->add_child($this->title_bubble_anchor);
+
+        $bubble_panel = new PanelContainer();
+        $bubble_sb = $this->_make_pill_style(Color::WHITE, 18, true, new Color('#5C3A28'), 3);
+        $bubble_sb->content_margin_left = 12;
+        $bubble_sb->content_margin_right = 12;
+        $bubble_sb->content_margin_top = 7;
+        $bubble_sb->content_margin_bottom = 7;
+        $bubble_panel->add_theme_stylebox_override('panel', $bubble_sb);
+        $bubble_panel->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+        $this->title_bubble_anchor->add_child($bubble_panel);
+
+        $this->title_speech_lbl = new Label();
+        $this->title_speech_lbl->text = "きょうのデイリー\nいっしょに掘ろうよ！";
+        $this->title_speech_lbl->horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER;
+        $this->title_speech_lbl->add_theme_font_size_override('font_size', 12);
+        $this->title_speech_lbl->add_theme_color_override('font_color', self::TEXT_DARK);
+        $this->_apply_extrabold($this->title_speech_lbl);
+        $this->title_speech_lbl->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+        $bubble_panel->add_child($this->title_speech_lbl);
+
+        // Centered downward pointer triangle below speech bubble
+        $tail_ctrl = new Control();
+        $tail_ctrl->custom_minimum_size = new Vector2(28, 12);
+        $tail_ctrl->size_flags_horizontal = Control::SIZE_SHRINK_CENTER;
+        $tail_ctrl->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+        $tail_ctrl->draw->connect(function () use ($tail_ctrl): void {
+            /** @var PackedVector2Array $pts */
+            $pts = new PackedVector2Array([
+                new Vector2(5.0, -3.0),
+                new Vector2(23.0, -3.0),
+                new Vector2(14.0, 10.0),
+            ]);
+            $tail_ctrl->draw_colored_polygon($pts, Color::WHITE);
+            $tail_ctrl->draw_line(new Vector2(5.0, -1.0), new Vector2(14.0, 10.0), new Color('#5C3A28'), 3.0, true);
+            $tail_ctrl->draw_line(new Vector2(23.0, -1.0), new Vector2(14.0, 10.0), new Color('#5C3A28'), 3.0, true);
+        });
+        $this->title_bubble_anchor->add_child($tail_ctrl);
+
+        // Interactive Mole standing cleanly below the tree-stump house on the right side
+        $this->title_mole_anchor = new Control();
+        $this->title_mole_anchor->mouse_filter = Control::MOUSE_FILTER_STOP;
+        $this->title_mole_anchor->gui_input->connect(function (InputEvent $ev): void {
+            if ($ev instanceof InputEventMouseButton) {
+                /** @var InputEventMouseButton $mb */
+                $mb = $ev;
+                if ($mb->pressed && $mb->button_index === MOUSE_BUTTON_LEFT) {
+                    $this->_on_title_mole_tapped();
+                }
+            }
+        });
+        $stage_layer->add_child($this->title_mole_anchor);
+
+        $this->title_mole_base_y = 0.0;
+        $this->title_mole_rect = new TextureRect();
+        $this->title_mole_rect->texture = $this->tex_mole_happy;
+        $this->title_mole_rect->expand_mode = TextureRect::EXPAND_IGNORE_SIZE;
+        $this->title_mole_rect->stretch_mode = TextureRect::STRETCH_KEEP_ASPECT_CENTERED;
+        $this->title_mole_rect->size = new Vector2(110, 110);
+        $this->title_mole_rect->position = new Vector2(0.0, 0.0);
+        $this->title_mole_rect->pivot_offset = new Vector2(55.0, 92.0);
+        $this->title_mole_rect->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+        $this->title_mole_anchor->add_child($this->title_mole_rect);
+
+        // 3. Bottom Navigation Bar
+        $this->title_view->add_child($this->_build_bottom_nav_bar('home'));
+    }
+
+    private function _sync_title_diorama_positions(): void
+    {
+        if ($this->hex_cluster_picker === null || $this->hex_cluster_picker->size->x <= 0.0 || $this->hex_cluster_picker->size->y <= 0.0) {
+            return;
+        }
+        $m = $this->hex_cluster_picker->get_layout_metrics();
+        $s = (float) $m['s'];
+        /** @var Vector2 $mc */
+        $mc = $m['mole_center'];
+        $mole_px = 72.0 * $s;
+
+        if ($this->title_mole_anchor !== null && $this->title_mole_rect !== null) {
+            $this->title_mole_anchor->position = new Vector2($mc->x - $mole_px * 0.5, $mc->y - $mole_px * 0.5);
+            $this->title_mole_anchor->size = new Vector2($mole_px, $mole_px);
+            $this->title_mole_base_y = 0.0;
+            $this->title_mole_rect->size = new Vector2($mole_px, $mole_px);
+            $this->title_mole_rect->position = new Vector2(0.0, $this->title_mole_base_y + $this->title_mole_jump_y);
+            $this->title_mole_rect->pivot_offset = new Vector2($mole_px * 0.5, $mole_px * 0.85);
+        }
+
+        if ($this->title_bubble_anchor !== null) {
+            $this->title_bubble_anchor->reset_size();
+            $bsz = $this->title_bubble_anchor->get_combined_minimum_size();
+            $max_x = maxf(4.0, $this->hex_cluster_picker->size->x - $bsz->x - 6.0);
+            $bx = clampf($mc->x - $bsz->x * 0.5, 4.0, $max_x);
+            $by = $mc->y - $mole_px * 0.5 - $bsz->y - 4.0 * $s;
+            $this->title_bubble_anchor->position = new Vector2($bx, $by);
+            $this->title_bubble_anchor->size = $bsz;
+        }
+
+        if ($this->title_home_bg !== null) {
+            $this->title_home_bg->queue_redraw();
+        }
+    }
+
+    private function _draw_home_meadow_bg(Control $c): void
+    {
+        $w = $c->size->x;
+        $h = $c->size->y;
+        if ($w <= 0.0 || $h <= 0.0) {
+            return;
+        }
+
+        // Seamless sky-to-meadow base fill (ensures zero seams above/below artwork on any aspect ratio)
+        $mid_y = $h * 0.48;
+        /** @var PackedVector2Array $top_pts */
+        $top_pts = new PackedVector2Array([new Vector2(0, 0), new Vector2($w, 0), new Vector2($w, $mid_y), new Vector2(0, $mid_y)]);
+        $c->draw_polygon($top_pts, new PackedColorArray([new Color('#AEE6F9'), new Color('#AEE6F9'), new Color('#C3E799'), new Color('#C3E799')]));
+        /** @var PackedVector2Array $bot_pts */
+        $bot_pts = new PackedVector2Array([new Vector2(0, $mid_y), new Vector2($w, $mid_y), new Vector2($w, $h), new Vector2(0, $h)]);
+        $c->draw_polygon($bot_pts, new PackedColorArray([new Color('#C3E799'), new Color('#C3E799'), new Color('#97CD68'), new Color('#97CD68')]));
+
+        if ($this->tex_home_bg === null) {
+            return;
+        }
+        $ts = $this->tex_home_bg->get_size();
+        if ($ts->x <= 0.0 || $ts->y <= 0.0) {
+            return;
+        }
+
+        // Fit by width (~1.10x) so the full mossy tree-stump house + chimney sit cleanly upper-right!
+        $draw_w = $w * 1.10;
+        $draw_h = $draw_w * ($ts->y / $ts->x);
+        $dx = ($w - $draw_w) * 0.5;
+
+        // Lock the tree-stump house base (~51.5% down the artwork) directly to the house horizon above the right-side mole!
+        $horizon_y = $h * 0.36;
+        if ($this->hex_cluster_picker !== null && $this->hex_cluster_picker->size->y > 0.0) {
+            $m = $this->hex_cluster_picker->get_layout_metrics();
+            $horizon_y = ($this->hex_cluster_picker->global_position->y - $c->global_position->y) + (float) $m['house_horizon_y'];
+        }
+        $dy = $horizon_y - $draw_h * 0.515;
+        // Never leave a gap at the very top of the sky
+        $dy = minf($dy, 0.0);
+
+        $c->draw_texture_rect($this->tex_home_bg, new Rect2($dx, $dy, $draw_w, $draw_h), false);
+
+        // Smoothly blend bottom edge of meadow artwork into the lower meadow gradient on tall phones
+        $img_bot = $dy + $draw_h;
+        if ($img_bot < $h) {
+            $fade_top = maxf(0.0, $img_bot - 120.0);
+            /** @var PackedVector2Array $f_pts */
+            $f_pts = new PackedVector2Array([
+                new Vector2(0, $fade_top), new Vector2($w, $fade_top), new Vector2($w, $img_bot + 2.0), new Vector2(0, $img_bot + 2.0),
+            ]);
+            /** @var Color $meadow_col */
+            $meadow_col = new Color('#A3D372');
+            /** @var Color $meadow_clear */
+            $meadow_clear = new Color($meadow_col->r, $meadow_col->g, $meadow_col->b, 0.0);
+            $c->draw_polygon($f_pts, new PackedColorArray([$meadow_clear, $meadow_clear, $meadow_col, $meadow_col]));
+            /** @var PackedVector2Array $ext_pts */
+            $ext_pts = new PackedVector2Array([
+                new Vector2(0, $img_bot), new Vector2($w, $img_bot), new Vector2($w, $h), new Vector2(0, $h),
+            ]);
+            $c->draw_polygon($ext_pts, new PackedColorArray([$meadow_col, $meadow_col, new Color('#96CB67'), new Color('#96CB67')]));
+        }
+    }
+
+    private function _make_top_stat_pill(string $icon_name, Color $icon_col, string $initial_text, callable $on_pressed): Button
+    {
+        $btn = new Button();
+        $btn->text = '';
+        $btn->custom_minimum_size = new Vector2(106, 42);
+        $sb_n = $this->_make_pill_style(new Color(1.0, 1.0, 1.0, 0.95), 999, true, new Color('#E9DEC9'), 2);
+        $sb_n->content_margin_left = 10;
+        $sb_n->content_margin_right = 14;
+        $sb_n->content_margin_top = 5;
+        $sb_n->content_margin_bottom = 5;
+        $sb_p = $this->_make_pill_style(new Color('#F4EDE2'), 999, false, new Color('#E9DEC9'), 2);
+        $sb_p->content_margin_left = 10;
+        $sb_p->content_margin_right = 14;
+        $sb_p->content_margin_top = 5;
+        $sb_p->content_margin_bottom = 5;
+        $btn->add_theme_stylebox_override('normal', $sb_n);
+        $btn->add_theme_stylebox_override('hover', $sb_n);
+        $btn->add_theme_stylebox_override('pressed', $sb_p);
+        $btn->add_theme_stylebox_override('focus', new StyleBoxEmpty());
+        $btn->pressed->connect($on_pressed);
+
+        $margin = new MarginContainer();
+        $margin->set_anchors_preset(Control::PRESET_FULL_RECT);
+        $margin->add_theme_constant_override('margin_left', 10);
+        $margin->add_theme_constant_override('margin_right', 12);
+        $margin->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+        $btn->add_child($margin);
+
+        $hbox = new HBoxContainer();
+        $hbox->alignment = BoxContainer::ALIGNMENT_CENTER;
+        $hbox->add_theme_constant_override('separation', 6);
+        $hbox->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+        $margin->add_child($hbox);
+
+        $hbox->add_child($this->_make_icon_ctrl($icon_name, $icon_col, new Vector2(18, 18)));
+
+        $lbl = new Label();
+        $lbl->text = $initial_text;
+        $lbl->vertical_alignment = VERTICAL_ALIGNMENT_CENTER;
+        $lbl->add_theme_font_size_override('font_size', 15);
+        $lbl->add_theme_color_override('font_color', self::TEXT_DARK);
+        $this->_apply_extrabold($lbl);
+        $lbl->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+        $hbox->add_child($lbl);
+
+        $btn->set_meta('val_label', $lbl);
+        return $btn;
+    }
+
+    private function _make_top_circle_btn(string $icon_name, callable $on_pressed): Button
+    {
+        $btn = new Button();
+        $btn->text = '';
+        $btn->custom_minimum_size = new Vector2(44, 44);
+        $this->_style_button($btn, new Color(1.0, 1.0, 1.0, 0.96), self::TEXT_DARK, 22, new Color('#E9DEC9'), 2);
+        $btn->pressed->connect($on_pressed);
+        $this->_attach_centered_icon($btn, $icon_name, fn(): Color => new Color('#5A4236'), new Vector2(21, 21));
+        return $btn;
+    }
+
+    private function _build_bottom_nav_bar(string $active_tab): Control
+    {
+        $nav_panel = new PanelContainer();
+        $nav_panel->set_anchors_preset(Control::PRESET_BOTTOM_WIDE);
+        $nav_panel->offset_top = -82;
+        $nav_panel->offset_bottom = 0;
+
+        $sb = new StyleBoxFlat();
+        $sb->bg_color = new Color(1.0, 0.992, 0.976, 0.98);
+        $sb->corner_radius_top_left = 24;
+        $sb->corner_radius_top_right = 24;
+        $sb->corner_radius_bottom_left = 0;
+        $sb->corner_radius_bottom_right = 0;
+        $sb->border_width_top = 2;
+        $sb->border_color = new Color('#EDE3D6');
+        $sb->shadow_color = new Color(0.28, 0.18, 0.12, 0.10);
+        $sb->shadow_size = 12;
+        $sb->shadow_offset = new Vector2(0, -3);
+        $sb->content_margin_left = 10;
+        $sb->content_margin_right = 10;
+        $sb->content_margin_top = 8;
+        $sb->content_margin_bottom = 10;
+        $nav_panel->add_theme_stylebox_override('panel', $sb);
+
+        $row = new HBoxContainer();
+        $row->add_theme_constant_override('separation', 4);
+        $nav_panel->add_child($row);
+
+        /** @var GDArray $tabs */
+        $tabs = collect([
+            dict(['id' => 'home', 'label' => 'ホーム', 'icon' => 'home']),
+            dict(['id' => 'stages', 'label' => 'ステージ', 'icon' => 'stages_hex']),
+            dict(['id' => 'stats', 'label' => 'マイ記録', 'icon' => 'trophy']),
+            dict(['id' => 'settings', 'label' => '設定', 'icon' => 'settings']),
+        ]);
+
+        foreach ($tabs as $tab_var) {
+            /** @var GDDictionary<string, mixed> $tab */
+            $tab = $tab_var;
+            $tid = (string) $tab['id'];
+            $is_active = ($tid === $active_tab);
+            /** @var Color $col */
+            $col = $is_active ? new Color('#3E9A84') : new Color('#9A867A');
+
+            $btn = new Button();
+            $btn->text = '';
+            $btn->size_flags_horizontal = Control::SIZE_EXPAND_FILL;
+            $btn->size_flags_vertical = Control::SIZE_EXPAND_FILL;
+            $empty_sb = new StyleBoxEmpty();
+            $active_bg = new StyleBoxFlat();
+            $active_bg->bg_color = new Color('#E8F5F1');
+            $active_bg->set_corner_radius_all(16);
+            $btn->add_theme_stylebox_override('normal', $is_active ? $active_bg : $empty_sb);
+            $btn->add_theme_stylebox_override('hover', $is_active ? $active_bg : $empty_sb);
+            $btn->add_theme_stylebox_override('pressed', $active_bg);
+            $btn->add_theme_stylebox_override('focus', $empty_sb);
+
+            $center = new CenterContainer();
+            $center->set_anchors_preset(Control::PRESET_FULL_RECT);
+            $center->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+            $btn->add_child($center);
+
+            $col_box = new VBoxContainer();
+            $col_box->alignment = BoxContainer::ALIGNMENT_CENTER;
+            $col_box->add_theme_constant_override('separation', 3);
+            $col_box->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+            $center->add_child($col_box);
+
+            $col_box->add_child($this->_make_icon_ctrl((string) $tab['icon'], $col, new Vector2(24, 24)));
+
+            $lbl = new Label();
+            $lbl->text = (string) $tab['label'];
+            $lbl->horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER;
+            $lbl->add_theme_font_size_override('font_size', 12);
+            $lbl->add_theme_color_override('font_color', $col);
+            $this->_apply_extrabold($lbl);
+            $lbl->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+            $col_box->add_child($lbl);
+
+            $captured_id = $tid;
+            $btn->pressed->connect(function () use ($captured_id): void {
+                $this->sfx->play('ui_click');
+                if ($captured_id === 'home') {
+                    if ($this->current_screen !== Screen::TITLE) {
+                        $this->_go_to_title();
+                    } else {
+                        $this->_on_title_mole_tapped();
+                    }
+                } elseif ($captured_id === 'stages') {
+                    if ($this->current_screen !== Screen::STAGES) {
+                        $this->_open_stages_screen();
+                    }
+                } elseif ($captured_id === 'stats') {
+                    $this->_show_stats_modal();
+                } elseif ($captured_id === 'settings') {
+                    $this->_show_settings_modal();
+                }
+            });
+            $row->add_child($btn);
+        }
+
+        return $nav_panel;
+    }
+
+    private function _on_title_mole_tapped(): void
+    {
+        $this->sfx->play('mole_pop', 0.06);
+        if ($this->hex_board_view !== null && $this->hex_board_view->haptics_enabled) {
+            HapticsHelper::vibrate(20, 125);
+        }
+        $this->title_mole_quote_idx = ($this->title_mole_quote_idx + 1) % self::MOLE_QUOTES->size();
+        if ($this->title_speech_lbl !== null) {
+            $this->title_speech_lbl->text = (string) self::MOLE_QUOTES[$this->title_mole_quote_idx];
+            $this->call_deferred('_sync_title_diorama_positions');
+        }
+        if ($this->title_mole_rect !== null) {
+            $tw = $this->create_tween();
+            $tw->tween_property($this, 'title_mole_jump_y', -22.0, 0.14)->set_trans(Tween::TRANS_QUAD)->set_ease(Tween::EASE_OUT);
+            $tw->tween_property($this, 'title_mole_jump_y', 0.0, 0.22)->set_trans(Tween::TRANS_BOUNCE)->set_ease(Tween::EASE_OUT);
+            $stw = $this->create_tween();
+            $stw->tween_property($this->title_mole_rect, 'scale', new Vector2(1.12, 0.90), 0.07);
+            $stw->tween_property($this->title_mole_rect, 'scale', new Vector2(0.94, 1.12), 0.10);
+            $stw->tween_property($this->title_mole_rect, 'scale', Vector2::ONE, 0.16)->set_trans(Tween::TRANS_BACK)->set_ease(Tween::EASE_OUT);
+        }
+    }
+
+    private function _get_next_uncleared_stage_id(): int
+    {
+        for ($sid = 1; $sid <= StatsManager::TOTAL_STAGES; $sid++) {
+            if (!$this->stats->is_stage_cleared($sid)) {
+                return $sid;
+            }
+        }
+        return 0;
+    }
+
+    private static function _make_hex_pts(Vector2 $center, float $rad): PackedVector2Array
+    {
+        /** @var PackedVector2Array $pts */
+        $pts = new PackedVector2Array();
+        $pts->resize(6);
+        for ($i = 0; $i < 6; $i++) {
+            $ang = deg_to_rad(60.0 * (float) $i - 30.0);
+            $pts[$i] = $center + new Vector2(cos($ang) * $rad, sin($ang) * $rad);
+        }
+        return $pts;
+    }
+
+    private function _make_icon_ctrl(string $icon_name, Color $col, Vector2 $sz): Control
+    {
+        $wrap = new CenterContainer();
+        $wrap->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+        $ctrl = new Control();
+        $ctrl->custom_minimum_size = $sz;
+        $ctrl->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+        $ctrl->draw->connect(function () use ($ctrl, $icon_name, $col): void {
+            UiIcons::draw_icon($ctrl, $icon_name, $col);
+        });
+        $wrap->add_child($ctrl);
+        return $wrap;
+    }
+
+    private function _refresh_title_ui(): void
+    {
+        $cleared_cnt = $this->stats->get_stages_cleared_count();
+        $streak = $this->stats->get_daily_streak();
+        $today_disp = StatsManager::get_today_display();
+        $next_stage = $this->_get_next_uncleared_stage_id();
+        $daily_cleared = $this->stats->is_today_daily_cleared();
+
+        if ($this->title_stage_pill_lbl !== null) {
+            $this->title_stage_pill_lbl->text = sprintf('%d / %d', $cleared_cnt, StatsManager::TOTAL_STAGES);
+        }
+        if ($this->title_streak_pill_lbl !== null) {
+            $this->title_streak_pill_lbl->text = ($streak > 0) ? sprintf('%d日連続', $streak) : 'デイリー';
+        }
+
+        if ($this->hex_cluster_picker !== null) {
+            $daily_ribbon = $daily_cleared ? 'Today CLEAR!' : sprintf('★ %s', $today_disp);
+            $daily_cta = $daily_cleared ? 'カレンダー' : 'プレイ';
+            $stage_ribbon = sprintf('%d / %d', $cleared_cnt, StatsManager::TOTAL_STAGES);
+            $this->hex_cluster_picker->set_home_state(
+                $daily_ribbon,
+                $daily_cleared,
+                $daily_cta,
+                $stage_ribbon,
+                $this->current_hex_radius
+            );
+        }
+
+        $this->title_mole_quote_idx = -1;
+        if ($this->title_speech_lbl !== null) {
+            if (!$daily_cleared) {
+                $this->title_speech_lbl->text = "きょうのデイリー\nいっしょに掘ろうよ！";
+            } elseif ($next_stage > 0) {
+                $this->title_speech_lbl->text = sprintf("つぎは Stage %d だね！\nいっしょに冒険しよう！", $next_stage);
+            } else {
+                $this->title_speech_lbl->text = "全ステージ制覇すごい！\nフリーで最速めざそう！";
+            }
+            $this->call_deferred('_sync_title_diorama_positions');
+        }
+    }
+
+    // =========================================================================
+    // SCREEN 2: STAGE SELECT (Connected Honeycomb Adventure Map — Infinitely Scalable)
+    // =========================================================================
+    private function _build_stages_view(): void
+    {
+        $this->stages_view = new Control();
+        $this->stages_view->set_anchors_preset(Control::PRESET_FULL_RECT);
+        $this->stages_view->visible = false;
+        $this->add_child($this->stages_view);
+
+        // Full-bleed vertical scrollable Honeycomb Adventure Map
+        $this->stages_scroll = new ScrollContainer();
+        $this->stages_scroll->set_anchors_preset(Control::PRESET_FULL_RECT);
+        $this->stages_scroll->offset_bottom = -74;
+        $this->stages_scroll->horizontal_scroll_mode = ScrollContainer::SCROLL_MODE_DISABLED;
+        $this->stages_scroll->vertical_scroll_mode = ScrollContainer::SCROLL_MODE_SHOW_NEVER;
+        $this->stages_view->add_child($this->stages_scroll);
+
+        $this->hex_stage_map = new HexStageMap();
+        $this->hex_stage_map->top_pad = 138.0;
+        $this->hex_stage_map->bottom_pad = 120.0;
+        $this->hex_stage_map->size_flags_horizontal = Control::SIZE_EXPAND_FILL;
+        $this->hex_stage_map->stage_selected->connect(function (int $sid): void {
+            $this->sfx->play('ui_click');
+            $this->_start_stage_game($sid);
+        });
+        $this->stages_scroll->add_child($this->hex_stage_map);
+
+        // Translucent sticky top HUD (header + 4 biome quick-jump tabs)
+        $hud_bg = new Control();
+        $hud_bg->set_anchors_preset(Control::PRESET_TOP_WIDE);
+        $hud_bg->offset_bottom = 178;
+        $hud_bg->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+        $hud_bg->draw->connect(function () use ($hud_bg): void {
+            $w = $hud_bg->size->x;
+            $h = $hud_bg->size->y;
+            $y_mid = $h * 0.78;
+            /** @var Color $c_top */
+            $c_top = new Color(1.0, 0.992, 0.976, 0.97);
+            /** @var Color $c_mid */
+            $c_mid = new Color(1.0, 0.992, 0.976, 0.92);
+            /** @var Color $c_bot */
+            $c_bot = new Color(1.0, 0.992, 0.976, 0.0);
+            $hud_bg->draw_polygon(
+                new PackedVector2Array([new Vector2(0, 0), new Vector2($w, 0), new Vector2($w, $y_mid), new Vector2(0, $y_mid)]),
+                new PackedColorArray([$c_top, $c_top, $c_mid, $c_mid])
+            );
+            $hud_bg->draw_polygon(
+                new PackedVector2Array([new Vector2(0, $y_mid), new Vector2($w, $y_mid), new Vector2($w, $h), new Vector2(0, $h)]),
+                new PackedColorArray([$c_mid, $c_mid, $c_bot, $c_bot])
+            );
+        });
+        $this->stages_view->add_child($hud_bg);
+
+        $hud_margin = new MarginContainer();
+        $hud_margin->set_anchors_preset(Control::PRESET_TOP_WIDE);
+        $hud_margin->offset_bottom = 166;
+        $hud_margin->add_theme_constant_override('margin_left', 16);
+        $hud_margin->add_theme_constant_override('margin_right', 16);
+        $hud_margin->add_theme_constant_override('margin_top', 40);
+        $hud_margin->add_theme_constant_override('margin_bottom', 6);
+        $hud_margin->mouse_filter = Control::MOUSE_FILTER_PASS;
+        $this->stages_view->add_child($hud_margin);
+
+        $hud_vbox = new VBoxContainer();
+        $hud_vbox->add_theme_constant_override('separation', 10);
+        $hud_margin->add_child($hud_vbox);
+
+        // Row 1: Back | Title | Progress Star Pill
+        $header = new HBoxContainer();
+        $header->add_theme_constant_override('separation', 10);
+        $hud_vbox->add_child($header);
+
+        $back_btn = $this->_make_top_circle_btn('back', function (): void {
+            $this->sfx->play('ui_click');
+            $this->_go_to_title();
+        });
+        $header->add_child($back_btn);
+
+        $title_lbl = new Label();
+        $title_lbl->text = 'ステージぼうけん';
+        $title_lbl->size_flags_horizontal = Control::SIZE_EXPAND_FILL;
+        $title_lbl->horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER;
+        $title_lbl->vertical_alignment = VERTICAL_ALIGNMENT_CENTER;
+        $title_lbl->add_theme_font_size_override('font_size', 21);
+        $title_lbl->add_theme_color_override('font_color', self::TEXT_DARK);
+        $this->_apply_extrabold($title_lbl);
+        $header->add_child($title_lbl);
+
+        $prog_pill = new PanelContainer();
+        $pp_sb = $this->_make_pill_style(Color::WHITE, 999, true, new Color('#E9DEC9'), 2);
+        $pp_sb->content_margin_left = 10;
+        $pp_sb->content_margin_right = 12;
+        $pp_sb->content_margin_top = 6;
+        $pp_sb->content_margin_bottom = 6;
+        $prog_pill->add_theme_stylebox_override('panel', $pp_sb);
+        $header->add_child($prog_pill);
+
+        $pp_hbox = new HBoxContainer();
+        $pp_hbox->add_theme_constant_override('separation', 5);
+        $prog_pill->add_child($pp_hbox);
+        $pp_hbox->add_child($this->_make_icon_ctrl('star', new Color('#F5B82E'), new Vector2(16, 16)));
+
+        $this->stages_progress_lbl = new Label();
+        $this->stages_progress_lbl->text = '0 / 30';
+        $this->stages_progress_lbl->vertical_alignment = VERTICAL_ALIGNMENT_CENTER;
+        $this->stages_progress_lbl->add_theme_font_size_override('font_size', 14);
+        $this->stages_progress_lbl->add_theme_color_override('font_color', self::TEXT_DARK);
+        $this->_apply_extrabold($this->stages_progress_lbl);
+        $pp_hbox->add_child($this->stages_progress_lbl);
+
+        // Row 2: 4 Biome Quick-Jump Tabs
+        $tier_row = new HBoxContainer();
+        $tier_row->add_theme_constant_override('separation', 7);
+        $hud_vbox->add_child($tier_row);
+
+        $this->stage_tier_btns->clear();
+        for ($b_idx = 0; $b_idx < HexStageMap::BIOMES->size(); $b_idx++) {
+            /** @var GDDictionary<string, mixed> $b */
+            $b = HexStageMap::BIOMES[$b_idx];
+            $tbtn = new Button();
+            $tbtn->text = '';
+            $tbtn->size_flags_horizontal = Control::SIZE_EXPAND_FILL;
+            $tbtn->custom_minimum_size = new Vector2(0, 50);
+            $captured_b = $b_idx;
+            $tbtn->pressed->connect(function () use ($captured_b): void {
+                $this->sfx->play('ui_click');
+                $this->_scroll_stages_to_biome($captured_b);
+            });
+
+            $tcenter = new CenterContainer();
+            $tcenter->set_anchors_preset(Control::PRESET_FULL_RECT);
+            $tcenter->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+            $tbtn->add_child($tcenter);
+
+            $tvbox = new VBoxContainer();
+            $tvbox->alignment = BoxContainer::ALIGNMENT_CENTER;
+            $tvbox->add_theme_constant_override('separation', 1);
+            $tvbox->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+            $tcenter->add_child($tvbox);
+
+            $l1 = new Label();
+            $l1->name = 'MainLbl';
+            $l1->text = (string) $b['short'];
+            $l1->horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER;
+            $l1->add_theme_font_size_override('font_size', 14);
+            $this->_apply_extrabold($l1);
+            $l1->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+            $tvbox->add_child($l1);
+
+            $l2 = new Label();
+            $l2->name = 'SubLbl';
+            $l2->text = (string) $b['sub'];
+            $l2->horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER;
+            $l2->add_theme_font_size_override('font_size', 10);
+            $l2->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+            $tvbox->add_child($l2);
+
+            $tbtn->set_meta('main_lbl', $l1);
+            $tbtn->set_meta('sub_lbl', $l2);
+            $tier_row->add_child($tbtn);
+            $this->stage_tier_btns->append($tbtn);
+        }
+
+        $this->_refresh_stage_tier_tabs(0);
+
+        // Bottom Navigation Bar
+        $this->stages_view->add_child($this->_build_bottom_nav_bar('stages'));
+    }
+
+    private function _refresh_stage_tier_tabs(int $active_idx): void
+    {
+        $this->stage_active_biome = $active_idx;
+        $cnt = mini($this->stage_tier_btns->size(), HexStageMap::BIOMES->size());
+        for ($i = 0; $i < $cnt; $i++) {
+            /** @var GDDictionary<string, mixed> $b */
+            $b = HexStageMap::BIOMES[$i];
+            /** @var Button $btn */
+            $btn = $this->stage_tier_btns[$i];
+            /** @var Label $l1 */
+            $l1 = $btn->get_meta('main_lbl');
+            /** @var Label $l2 */
+            $l2 = $btn->get_meta('sub_lbl');
+            if ($i === $active_idx) {
+                /** @var Color $fill_col */
+                $fill_col = $b['fill'];
+                /** @var Color $text_col */
+                $text_col = $b['text'];
+                $this->_style_button($btn, $fill_col, $text_col, 15, Color::WHITE, 2);
+                $l1->add_theme_color_override('font_color', $text_col);
+                $l2->add_theme_color_override('font_color', new Color($text_col->r, $text_col->g, $text_col->b, 0.85));
+            } else {
+                $this->_style_button($btn, new Color(1.0, 1.0, 1.0, 0.94), new Color('#7A6357'), 15, new Color('#E9DEC9'), 2);
+                $l1->add_theme_color_override('font_color', new Color('#6E584D'));
+                $l2->add_theme_color_override('font_color', self::TEXT_MUTED);
+            }
+        }
+    }
+
+    private function _scroll_stages_to_y(float $target_y, bool $animate = true): void
+    {
+        if ($this->stages_scroll === null) {
+            return;
+        }
+        if ($this->stages_scroll_tween !== null && $this->stages_scroll_tween->is_valid()) {
+            $this->stages_scroll_tween->kill();
+        }
+        $clamped = maxf(0.0, $target_y);
+        if ($animate) {
+            $this->stages_scroll_tween = $this->create_tween();
+            $this->stages_scroll_tween->tween_property($this->stages_scroll, 'scroll_vertical', (int) roundf($clamped), 0.34)->set_trans(Tween::TRANS_CUBIC)->set_ease(Tween::EASE_OUT);
+        } else {
+            $this->stages_scroll->scroll_vertical = (int) roundf($clamped);
+        }
+    }
+
+    private function _scroll_stages_to_biome(int $biome_idx): void
+    {
+        if ($this->hex_stage_map === null) {
+            return;
+        }
+        $this->_refresh_stage_tier_tabs($biome_idx);
+        $target_y = $this->hex_stage_map->get_biome_scroll_y($biome_idx);
+        $this->_scroll_stages_to_y($target_y, true);
+    }
+
+    private function _scroll_stages_to_next(): void
+    {
+        if ($this->hex_stage_map === null) {
+            return;
+        }
+        $next_id = $this->_get_next_uncleared_stage_id();
+        if ($next_id <= 3) {
+            $this->_scroll_stages_to_y(0.0, false);
+            $this->_refresh_stage_tier_tabs(0);
+        } else {
+            $target_y = maxf(0.0, $this->hex_stage_map->get_stage_scroll_y($next_id) - 120.0);
+            $this->_scroll_stages_to_y($target_y, false);
+            $this->_refresh_stage_tier_tabs($this->hex_stage_map->get_active_biome_for_scroll($target_y));
+        }
+    }
+
+    private function _open_stages_screen(): void
+    {
+        $this->_rebuild_stages_grid();
+        $this->_switch_screen(Screen::STAGES, true);
+        $this->call_deferred('_scroll_stages_to_next');
+    }
+
+    private function _rebuild_stages_grid(): void
+    {
+        $cleared_cnt = $this->stats->get_stages_cleared_count();
+        if ($this->stages_progress_lbl !== null) {
+            $this->stages_progress_lbl->text = sprintf('%d / %d', $cleared_cnt, StatsManager::TOTAL_STAGES);
+        }
+        if ($this->hex_stage_map !== null) {
+            $this->hex_stage_map->refresh_data($this->stats);
+        }
+    }
+
+    // =========================================================================
+    // SCREEN 2.5: DAILY CALENDAR (Honeycomb Stamp Book + Clear Celebration)
+    // =========================================================================
+    private function _build_daily_calendar_view(): void
+    {
+        $this->daily_calendar_view = new Control();
+        $this->daily_calendar_view->set_anchors_preset(Control::PRESET_FULL_RECT);
+        $this->daily_calendar_view->visible = false;
+        $this->add_child($this->daily_calendar_view);
+
+        // Soft sunlit sky-to-cream meadow backdrop with subtle top clouds
+        $cal_bg = new Control();
+        $cal_bg->set_anchors_preset(Control::PRESET_FULL_RECT);
+        $cal_bg->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+        $cal_bg->draw->connect(function () use ($cal_bg): void {
+            $w = $cal_bg->size->x;
+            $h = $cal_bg->size->y;
+            $y1 = $h * 0.24;
+            $y2 = $h * 0.56;
+            $cal_bg->draw_polygon(
+                new PackedVector2Array([new Vector2(0, 0), new Vector2($w, 0), new Vector2($w, $y1), new Vector2(0, $y1)]),
+                new PackedColorArray([new Color('#BBE8F9'), new Color('#BBE8F9'), new Color('#DCF4DE'), new Color('#DCF4DE')])
+            );
+            $cal_bg->draw_polygon(
+                new PackedVector2Array([new Vector2(0, $y1), new Vector2($w, $y1), new Vector2($w, $y2), new Vector2(0, $y2)]),
+                new PackedColorArray([new Color('#DCF4DE'), new Color('#DCF4DE'), new Color('#F8F4EC'), new Color('#F8F4EC')])
+            );
+            $cal_bg->draw_polygon(
+                new PackedVector2Array([new Vector2(0, $y2), new Vector2($w, $y2), new Vector2($w, $h), new Vector2(0, $h)]),
+                new PackedColorArray([new Color('#F8F4EC'), new Color('#F8F4EC'), new Color('#F4ECE0'), new Color('#F4ECE0')])
+            );
+            // Soft decorative sky clouds (subtle airy puffs)
+            /** @var Color $cloud */
+            $cloud = new Color(1.0, 1.0, 1.0, 0.38);
+            $cal_bg->draw_circle(new Vector2($w * 0.16, 68.0), 46.0, $cloud);
+            $cal_bg->draw_circle(new Vector2($w * 0.25, 76.0), 34.0, $cloud);
+            $cal_bg->draw_circle(new Vector2($w * 0.85, 62.0), 44.0, $cloud);
+            $cal_bg->draw_circle(new Vector2($w * 0.76, 72.0), 30.0, $cloud);
+        });
+        $this->daily_calendar_view->add_child($cal_bg);
+
+        $margin = new MarginContainer();
+        $margin->set_anchors_preset(Control::PRESET_FULL_RECT);
+        $margin->add_theme_constant_override('margin_left', 18);
+        $margin->add_theme_constant_override('margin_right', 18);
+        $margin->add_theme_constant_override('margin_top', 42);
+        $margin->add_theme_constant_override('margin_bottom', 94);
+        $this->daily_calendar_view->add_child($margin);
+
+        $vbox = new VBoxContainer();
+        $vbox->add_theme_constant_override('separation', 12);
+        $margin->add_child($vbox);
+
+        // 1. Top Bar: Back | Title | Streak Pill
+        $top_bar = new HBoxContainer();
+        $top_bar->add_theme_constant_override('separation', 8);
+        $vbox->add_child($top_bar);
+
+        $back_btn = $this->_make_top_circle_btn('back', function (): void {
+            $this->sfx->play('ui_click');
+            $this->_go_to_title();
+        });
+        $top_bar->add_child($back_btn);
+
+        $title_lbl = new Label();
+        $title_lbl->text = 'デイリーカレンダー';
+        $title_lbl->size_flags_horizontal = Control::SIZE_EXPAND_FILL;
+        $title_lbl->horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER;
+        $title_lbl->vertical_alignment = VERTICAL_ALIGNMENT_CENTER;
+        $title_lbl->add_theme_font_size_override('font_size', 21);
+        $title_lbl->add_theme_color_override('font_color', self::TEXT_DARK);
+        $this->_apply_extrabold($title_lbl);
+        $top_bar->add_child($title_lbl);
+
+        $this->cal_streak_panel = new PanelContainer();
+        $sp_sb = $this->_make_pill_style(new Color(1.0, 1.0, 1.0, 0.96), 999, true, new Color('#E8DEC9'), 2);
+        $sp_sb->content_margin_left = 10;
+        $sp_sb->content_margin_right = 12;
+        $sp_sb->content_margin_top = 6;
+        $sp_sb->content_margin_bottom = 6;
+        $this->cal_streak_panel->add_theme_stylebox_override('panel', $sp_sb);
+        $top_bar->add_child($this->cal_streak_panel);
+
+        $sp_hbox = new HBoxContainer();
+        $sp_hbox->add_theme_constant_override('separation', 5);
+        $this->cal_streak_panel->add_child($sp_hbox);
+        $sp_hbox->add_child($this->_make_icon_ctrl('flame', new Color('#E57E48'), new Vector2(16, 16)));
+
+        $this->cal_streak_lbl = new Label();
+        $this->cal_streak_lbl->text = '0日連続';
+        $this->cal_streak_lbl->vertical_alignment = VERTICAL_ALIGNMENT_CENTER;
+        $this->cal_streak_lbl->add_theme_font_size_override('font_size', 14);
+        $this->cal_streak_lbl->add_theme_color_override('font_color', self::TEXT_DARK);
+        $this->_apply_extrabold($this->cal_streak_lbl);
+        $sp_hbox->add_child($this->cal_streak_lbl);
+
+        // Upper centering spacer for tall 20:9 screens
+        $top_sp = new Control();
+        $top_sp->size_flags_vertical = Control::SIZE_EXPAND_FILL;
+        $top_sp->size_flags_stretch_ratio = 0.14;
+        $top_sp->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+        $vbox->add_child($top_sp);
+
+        // 2. Monthly Trophy & Progress Card
+        $hero_card = new PanelContainer();
+        $hc_sb = $this->_make_pill_style(new Color(1.0, 0.992, 0.976, 0.96), 24, true, Color::WHITE, 3);
+        $hc_sb->content_margin_left = 14;
+        $hc_sb->content_margin_right = 14;
+        $hc_sb->content_margin_top = 12;
+        $hc_sb->content_margin_bottom = 12;
+        $hero_card->add_theme_stylebox_override('panel', $hc_sb);
+        $vbox->add_child($hero_card);
+
+        $hero_hbox = new HBoxContainer();
+        $hero_hbox->add_theme_constant_override('separation', 12);
+        $hero_card->add_child($hero_hbox);
+
+        $badge_box = new PanelContainer();
+        $badge_box->custom_minimum_size = new Vector2(64, 64);
+        $bb_sb = $this->_make_pill_style(new Color('#5EB882'), 18, true, Color::WHITE, 3);
+        $bb_sb->content_margin_left = 6;
+        $bb_sb->content_margin_right = 6;
+        $bb_sb->content_margin_top = 6;
+        $bb_sb->content_margin_bottom = 6;
+        $badge_box->add_theme_stylebox_override('panel', $bb_sb);
+        $hero_hbox->add_child($badge_box);
+
+        $badge_mole = new TextureRect();
+        $badge_mole->texture = $this->tex_mole_happy;
+        $badge_mole->expand_mode = TextureRect::EXPAND_IGNORE_SIZE;
+        $badge_mole->stretch_mode = TextureRect::STRETCH_KEEP_ASPECT_CENTERED;
+        $badge_box->add_child($badge_mole);
+
+        $hero_info = new VBoxContainer();
+        $hero_info->size_flags_horizontal = Control::SIZE_EXPAND_FILL;
+        $hero_info->alignment = BoxContainer::ALIGNMENT_CENTER;
+        $hero_info->add_theme_constant_override('separation', 6);
+        $hero_hbox->add_child($hero_info);
+
+        $hero_top_row = new HBoxContainer();
+        $hero_info->add_child($hero_top_row);
+
+        $this->cal_month_title_lbl = new Label();
+        $this->cal_month_title_lbl->text = '12月のスタンプ';
+        $this->cal_month_title_lbl->size_flags_horizontal = Control::SIZE_EXPAND_FILL;
+        $this->cal_month_title_lbl->add_theme_font_size_override('font_size', 16);
+        $this->cal_month_title_lbl->add_theme_color_override('font_color', self::TEXT_DARK);
+        $this->_apply_extrabold($this->cal_month_title_lbl);
+        $hero_top_row->add_child($this->cal_month_title_lbl);
+
+        $this->cal_month_count_lbl = new Label();
+        $this->cal_month_count_lbl->text = '0 / 31日';
+        $this->cal_month_count_lbl->add_theme_font_size_override('font_size', 17);
+        $this->cal_month_count_lbl->add_theme_color_override('font_color', new Color('#2E8B70'));
+        $this->_apply_extrabold($this->cal_month_count_lbl);
+        $hero_top_row->add_child($this->cal_month_count_lbl);
+
+        // Smooth custom-drawn progress bar
+        $this->cal_prog_fill_ctrl = new Control();
+        $this->cal_prog_fill_ctrl->custom_minimum_size = new Vector2(0, 14);
+        $this->cal_prog_fill_ctrl->draw->connect(function (): void {
+            $w = $this->cal_prog_fill_ctrl->size->x;
+            $h = $this->cal_prog_fill_ctrl->size->y;
+            $r = $h * 0.5;
+            // Track
+            $this->cal_prog_fill_ctrl->draw_circle(new Vector2($r, $r), $r, new Color('#EFE6D9'));
+            $this->cal_prog_fill_ctrl->draw_circle(new Vector2($w - $r, $r), $r, new Color('#EFE6D9'));
+            $this->cal_prog_fill_ctrl->draw_rect(new Rect2($r, 0, maxf(0.0, $w - $h), $h), new Color('#EFE6D9'));
+            // Fill
+            $pad = 2.5;
+            $fh = $h - $pad * 2.0;
+            $fr = $fh * 0.5;
+            $fw = ($w - $pad * 2.0) * clampf($this->cal_prog_ratio, 0.0, 1.0);
+            if ($fw > 2.0) {
+                /** @var Color $fill_c */
+                $fill_c = new Color('#55B386');
+                $end_x = maxf($pad + $fr, $pad + $fw - $fr);
+                $this->cal_prog_fill_ctrl->draw_circle(new Vector2($pad + $fr, $r), $fr, $fill_c);
+                $this->cal_prog_fill_ctrl->draw_circle(new Vector2($end_x, $r), $fr, $fill_c);
+                if ($end_x > $pad + $fr) {
+                    $this->cal_prog_fill_ctrl->draw_rect(new Rect2($pad + $fr, $pad, $end_x - ($pad + $fr), $fh), $fill_c);
+                }
+            }
+        });
+        $hero_info->add_child($this->cal_prog_fill_ctrl);
+
+        $ms_row = new HBoxContainer();
+        $hero_info->add_child($ms_row);
+        $this->cal_milestone_lbls->clear();
+        foreach (['7日', '15日', '25日', '全制覇'] as $ms_text) {
+            $ml = new Label();
+            $ml->text = $ms_text;
+            $ml->size_flags_horizontal = Control::SIZE_EXPAND_FILL;
+            $ml->horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER;
+            $ml->add_theme_font_size_override('font_size', 11);
+            $ml->add_theme_color_override('font_color', self::TEXT_MUTED);
+            $this->_apply_extrabold($ml);
+            $ms_row->add_child($ml);
+            $this->cal_milestone_lbls->append($ml);
+        }
+
+        // 3. Main Honeycomb Stamp Calendar Card
+        $cal_card = new PanelContainer();
+        $cc_sb = $this->_make_pill_style(new Color(1.0, 0.992, 0.976, 0.98), 26, true, Color::WHITE, 3);
+        $cc_sb->content_margin_left = 12;
+        $cc_sb->content_margin_right = 12;
+        $cc_sb->content_margin_top = 12;
+        $cc_sb->content_margin_bottom = 12;
+        $cal_card->add_theme_stylebox_override('panel', $cc_sb);
+        $vbox->add_child($cal_card);
+
+        $cal_vbox = new VBoxContainer();
+        $cal_vbox->add_theme_constant_override('separation', 8);
+        $cal_card->add_child($cal_vbox);
+
+        $nav_row = new HBoxContainer();
+        $nav_row->add_theme_constant_override('separation', 8);
+        $cal_vbox->add_child($nav_row);
+
+        $prev_btn = new Button();
+        $prev_btn->text = '‹';
+        $prev_btn->custom_minimum_size = new Vector2(44, 38);
+        $prev_btn->add_theme_font_size_override('font_size', 22);
+        $this->_style_button($prev_btn, new Color('#F4EDE2'), self::TEXT_DARK, 12);
+        $prev_btn->pressed->connect(function (): void {
+            $this->sfx->play('ui_click');
+            $this->_shift_calendar_month(-1);
+        });
+        $nav_row->add_child($prev_btn);
+
+        $this->cal_nav_month_lbl = new Label();
+        $this->cal_nav_month_lbl->text = '2026年 12月';
+        $this->cal_nav_month_lbl->size_flags_horizontal = Control::SIZE_EXPAND_FILL;
+        $this->cal_nav_month_lbl->horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER;
+        $this->cal_nav_month_lbl->vertical_alignment = VERTICAL_ALIGNMENT_CENTER;
+        $this->cal_nav_month_lbl->add_theme_font_size_override('font_size', 19);
+        $this->cal_nav_month_lbl->add_theme_color_override('font_color', self::TEXT_DARK);
+        $this->_apply_extrabold($this->cal_nav_month_lbl);
+        $nav_row->add_child($this->cal_nav_month_lbl);
+
+        $this->cal_next_month_btn = new Button();
+        $this->cal_next_month_btn->text = '›';
+        $this->cal_next_month_btn->custom_minimum_size = new Vector2(44, 38);
+        $this->cal_next_month_btn->add_theme_font_size_override('font_size', 22);
+        $this->_style_button($this->cal_next_month_btn, new Color('#F4EDE2'), self::TEXT_DARK, 12);
+        $this->cal_next_month_btn->pressed->connect(function (): void {
+            $this->sfx->play('ui_click');
+            $this->_shift_calendar_month(1);
+        });
+        $nav_row->add_child($this->cal_next_month_btn);
+
+        $this->hex_calendar_view = new HexCalendarView();
+        $this->hex_calendar_view->custom_minimum_size = new Vector2(0, 380);
+        $this->hex_calendar_view->size_flags_horizontal = Control::SIZE_EXPAND_FILL;
+        $this->hex_calendar_view->day_selected->connect(function (int $y, int $mo, int $d): void {
+            $this->sfx->play('ui_click');
+            $this->cal_celebrate_mode = false;
+            $this->cal_view_year = $y;
+            $this->cal_view_month = $mo;
+            $this->cal_selected_day = $d;
+            $this->_refresh_daily_calendar_detail();
+        });
+        $this->hex_calendar_view->stamp_landed->connect($this->_on_calendar_stamp_landed(...));
+        $cal_vbox->add_child($this->hex_calendar_view);
+
+        // Middle flex spacer
+        $mid_sp = new Control();
+        $mid_sp->size_flags_vertical = Control::SIZE_EXPAND_FILL;
+        $mid_sp->size_flags_stretch_ratio = 0.16;
+        $mid_sp->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+        $vbox->add_child($mid_sp);
+
+        // 4. Selected Day Detail / Celebration Action Card
+        $this->cal_detail_card = new PanelContainer();
+        $vbox->add_child($this->cal_detail_card);
+
+        $det_vbox = new VBoxContainer();
+        $det_vbox->add_theme_constant_override('separation', 10);
+        $this->cal_detail_card->add_child($det_vbox);
+
+        $det_top = new HBoxContainer();
+        $det_top->add_theme_constant_override('separation', 8);
+        $det_vbox->add_child($det_top);
+
+        $this->cal_detail_date_lbl = new Label();
+        $this->cal_detail_date_lbl->size_flags_horizontal = Control::SIZE_EXPAND_FILL;
+        $this->cal_detail_date_lbl->add_theme_font_size_override('font_size', 18);
+        $this->cal_detail_date_lbl->add_theme_color_override('font_color', self::TEXT_DARK);
+        $this->_apply_extrabold($this->cal_detail_date_lbl);
+        $det_top->add_child($this->cal_detail_date_lbl);
+
+        $this->cal_detail_tag_panel = new PanelContainer();
+        $det_top->add_child($this->cal_detail_tag_panel);
+
+        $this->cal_detail_tag_lbl = new Label();
+        $this->cal_detail_tag_lbl->add_theme_font_size_override('font_size', 12);
+        $this->_apply_extrabold($this->cal_detail_tag_lbl);
+        $this->cal_detail_tag_panel->add_child($this->cal_detail_tag_lbl);
+
+        $det_mid = new HBoxContainer();
+        $det_vbox->add_child($det_mid);
+
+        $this->cal_detail_left_lbl = new Label();
+        $this->cal_detail_left_lbl->size_flags_horizontal = Control::SIZE_EXPAND_FILL;
+        $this->cal_detail_left_lbl->add_theme_font_size_override('font_size', 14);
+        $this->cal_detail_left_lbl->add_theme_color_override('font_color', self::TEXT_MUTED);
+        $det_mid->add_child($this->cal_detail_left_lbl);
+
+        $this->cal_detail_right_lbl = new Label();
+        $this->cal_detail_right_lbl->add_theme_font_size_override('font_size', 16);
+        $this->cal_detail_right_lbl->add_theme_color_override('font_color', new Color('#2E8B70'));
+        $this->_apply_extrabold($this->cal_detail_right_lbl);
+        $det_mid->add_child($this->cal_detail_right_lbl);
+
+        $det_btns = new HBoxContainer();
+        $det_btns->add_theme_constant_override('separation', 10);
+        $det_vbox->add_child($det_btns);
+
+        $this->cal_detail_home_btn = new Button();
+        $this->cal_detail_home_btn->text = 'ホームへ';
+        $this->cal_detail_home_btn->size_flags_horizontal = Control::SIZE_EXPAND_FILL;
+        $this->cal_detail_home_btn->custom_minimum_size = new Vector2(0, 50);
+        $this->cal_detail_home_btn->add_theme_font_size_override('font_size', 16);
+        $this->_apply_extrabold($this->cal_detail_home_btn);
+        $this->_style_button($this->cal_detail_home_btn, self::ACCENT_SOFT, self::TEXT_DARK, 16);
+        $this->cal_detail_home_btn->pressed->connect(function (): void {
+            $this->sfx->play('ui_click');
+            $this->_go_to_title();
+        });
+        $det_btns->add_child($this->cal_detail_home_btn);
+
+        $this->cal_detail_play_btn = new Button();
+        $this->cal_detail_play_btn->text = 'もういちど遊ぶ';
+        $this->cal_detail_play_btn->size_flags_horizontal = Control::SIZE_EXPAND_FILL;
+        $this->cal_detail_play_btn->custom_minimum_size = new Vector2(0, 50);
+        $this->cal_detail_play_btn->add_theme_font_size_override('font_size', 16);
+        $this->_apply_extrabold($this->cal_detail_play_btn);
+        $this->_style_button($this->cal_detail_play_btn, self::ACCENT_TEAL, Color::WHITE, 16);
+        $this->cal_detail_play_btn->pressed->connect(function (): void {
+            $this->sfx->play('ui_click');
+            $this->_start_daily_for_date($this->cal_view_year, $this->cal_view_month, $this->cal_selected_day, true);
+        });
+        $det_btns->add_child($this->cal_detail_play_btn);
+
+        // Bottom centering spacer
+        $bot_sp = new Control();
+        $bot_sp->size_flags_vertical = Control::SIZE_EXPAND_FILL;
+        $bot_sp->size_flags_stretch_ratio = 0.34;
+        $bot_sp->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+        $vbox->add_child($bot_sp);
+
+        // 5. Bottom Navigation Bar
+        $this->daily_calendar_view->add_child($this->_build_bottom_nav_bar('home'));
+    }
+
+    private function _open_daily_calendar(bool $celebrate = false, GDDictionary|array $summary = []): void
+    {
+        $this->cal_celebrate_mode = $celebrate;
+        $this->cal_celebrate_summary = $summary;
+
+        if ($celebrate && $summary->has('date_key')) {
+            $parsed = StatsManager::parse_date_key((string) $summary['date_key']);
+            $this->cal_view_year = (int) $parsed['year'];
+            $this->cal_view_month = (int) $parsed['month'];
+            $this->cal_selected_day = (int) $parsed['day'];
+        } else {
+            /** @var GDDictionary $td */
+            $td = Time::get_date_dict_from_system();
+            $this->cal_view_year = (int) $td['year'];
+            $this->cal_view_month = (int) $td['month'];
+            $this->cal_selected_day = (int) $td['day'];
+        }
+
+        $this->_refresh_daily_calendar_month($celebrate);
+        $this->_switch_screen(Screen::DAILY_CALENDAR, true);
+
+        if ($celebrate && $this->hex_calendar_view !== null) {
+            $this->hex_calendar_view->play_stamp_animation($this->cal_selected_day);
+        }
+    }
+
+    private function _shift_calendar_month(int $delta_month): void
+    {
+        /** @var GDDictionary $td */
+        $td = Time::get_date_dict_from_system();
+        $ty = (int) $td['year'];
+        $tm = (int) $td['month'];
+
+        $ny = $this->cal_view_year;
+        $nm = $this->cal_view_month + $delta_month;
+        if ($nm < 1) {
+            $nm = 12;
+            $ny -= 1;
+        } elseif ($nm > 12) {
+            $nm = 1;
+            $ny += 1;
+        }
+
+        // Prevent navigating into future months
+        if ($ny > $ty || ($ny === $ty && $nm > $tm)) {
+            return;
+        }
+
+        $this->cal_celebrate_mode = false;
+        $this->cal_view_year = $ny;
+        $this->cal_view_month = $nm;
+        if ($ny === $ty && $nm === $tm) {
+            $this->cal_selected_day = (int) $td['day'];
+        } else {
+            $this->cal_selected_day = StatsManager::get_days_in_month($ny, $nm);
+        }
+        $this->_refresh_daily_calendar_month(false);
+    }
+
+    private function _refresh_daily_calendar_month(bool $pre_stamp = false): void
+    {
+        /** @var GDDictionary $td */
+        $td = Time::get_date_dict_from_system();
+        $ty = (int) $td['year'];
+        $tm = (int) $td['month'];
+
+        if ($this->hex_calendar_view !== null) {
+            $this->hex_calendar_view->setup_month($this->cal_view_year, $this->cal_view_month, $this->stats, $this->cal_selected_day);
+        }
+
+        if ($this->cal_nav_month_lbl !== null) {
+            $this->cal_nav_month_lbl->text = sprintf('%d年 %d月', $this->cal_view_year, $this->cal_view_month);
+        }
+        if ($this->cal_next_month_btn !== null) {
+            $this->cal_next_month_btn->disabled = ($this->cal_view_year > $ty || ($this->cal_view_year === $ty && $this->cal_view_month >= $tm));
+        }
+
+        $days_in_m = StatsManager::get_days_in_month($this->cal_view_year, $this->cal_view_month);
+        $m_clears = $this->stats->get_month_clear_count($this->cal_view_year, $this->cal_view_month);
+        $was_first = (bool) ($this->cal_celebrate_summary['was_first_clear'] ?? false);
+        $shown_clears = ($pre_stamp && $was_first) ? maxi(0, $m_clears - 1) : $m_clears;
+
+        $this->_update_calendar_progress_ui($shown_clears, $days_in_m, false);
+        $this->_update_calendar_streak_ui(false);
+        $this->_refresh_daily_calendar_detail();
+    }
+
+    private function _update_calendar_progress_ui(int $clears, int $days_in_m, bool $show_plus_one): void
+    {
+        if ($this->cal_month_title_lbl !== null) {
+            $this->cal_month_title_lbl->text = sprintf('%d月のスタンプ', $this->cal_view_month);
+        }
+        if ($this->cal_month_count_lbl !== null) {
+            $this->cal_month_count_lbl->text = sprintf('%d / %d日%s', $clears, $days_in_m, $show_plus_one ? ' (+1)' : '');
+        }
+        $this->cal_prog_ratio = (float) $clears / (float) maxi(1, $days_in_m);
+        if ($this->cal_prog_fill_ctrl !== null) {
+            $this->cal_prog_fill_ctrl->queue_redraw();
+        }
+        /** @var GDArray<int> $thresholds */
+        $thresholds = collect([7, 15, 25, $days_in_m]);
+        /** @var GDArray<string> $base_labels */
+        $base_labels = collect(['7日', '15日', '25日', '全制覇']);
+        $cnt = mini($this->cal_milestone_lbls->size(), $thresholds->size());
+        for ($i = 0; $i < $cnt; $i++) {
+            $reached = ($clears >= (int) $thresholds[$i]);
+            $base_t = (string) $base_labels[$i];
+            /** @var Label $ml */
+            $ml = $this->cal_milestone_lbls[$i];
+            $ml->text = $reached ? ('★ ' . $base_t) : $base_t;
+            $ml->add_theme_color_override('font_color', $reached ? new Color('#2E8B70') : self::TEXT_MUTED);
+        }
+    }
+
+    private function _update_calendar_streak_ui(bool $glow): void
+    {
+        $streak = $this->stats->get_daily_streak();
+        if ($this->cal_streak_lbl !== null) {
+            $this->cal_streak_lbl->text = ($glow && $streak > 0) ? sprintf('%d日連続!', $streak) : sprintf('%d日連続', $streak);
+            $this->cal_streak_lbl->add_theme_color_override('font_color', $glow ? new Color('#9A5512') : self::TEXT_DARK);
+        }
+        if ($this->cal_streak_panel !== null) {
+            /** @var Color $bg_c */
+            $bg_c = $glow ? new Color('#FFF6DC') : new Color(1.0, 1.0, 1.0, 0.96);
+            /** @var Color $bd_c */
+            $bd_c = $glow ? new Color('#F4B942') : new Color('#E8DEC9');
+            $sp_sb = $this->_make_pill_style($bg_c, 999, true, $bd_c, 2);
+            $sp_sb->content_margin_left = 10;
+            $sp_sb->content_margin_right = 12;
+            $sp_sb->content_margin_top = 6;
+            $sp_sb->content_margin_bottom = 6;
+            $this->cal_streak_panel->add_theme_stylebox_override('panel', $sp_sb);
+        }
+    }
+
+    private function _refresh_daily_calendar_detail(): void
+    {
+        $dow = StatsManager::get_weekday($this->cal_view_year, $this->cal_view_month, $this->cal_selected_day);
+        $dow_s = (string) HexCalendarView::WEEKDAY_LABELS[clampi($dow, 0, 6)];
+        $date_key = StatsManager::make_date_key($this->cal_view_year, $this->cal_view_month, $this->cal_selected_day);
+        $rec = $this->stats->get_daily_record($date_key);
+        $is_cleared = !$rec->is_empty();
+
+        if ($this->cal_celebrate_mode) {
+            $card_sb = $this->_make_pill_style(new Color('#FFFBF0'), 22, true, new Color('#FFD84D'), 3);
+            $card_sb->content_margin_left = 16;
+            $card_sb->content_margin_right = 16;
+            $card_sb->content_margin_top = 14;
+            $card_sb->content_margin_bottom = 14;
+            $this->cal_detail_card->add_theme_stylebox_override('panel', $card_sb);
+
+            $this->cal_detail_date_lbl->text = sprintf('%d月%d日（%s）クリア！', $this->cal_view_month, $this->cal_selected_day, $dow_s);
+            $was_first = (bool) ($this->cal_celebrate_summary['was_first_clear'] ?? true);
+            $is_best = (bool) ($this->cal_celebrate_summary['is_new_best'] ?? false);
+            $this->cal_detail_tag_lbl->text = $was_first ? '★ スタンプGET' : ($is_best ? '★ ベスト更新！' : '★ クリア済');
+            $this->cal_detail_tag_lbl->add_theme_color_override('font_color', new Color('#5C3A28'));
+            $tag_sb = $this->_make_pill_style(new Color('#FFD84D'), 999, false);
+            $tag_sb->content_margin_left = 10;
+            $tag_sb->content_margin_right = 10;
+            $tag_sb->content_margin_top = 3;
+            $tag_sb->content_margin_bottom = 3;
+            $this->cal_detail_tag_panel->add_theme_stylebox_override('panel', $tag_sb);
+
+            $t_val = (float) ($this->cal_celebrate_summary['elapsed'] ?? (float) ($rec['time'] ?? -1.0));
+            $mis_val = (int) ($this->cal_celebrate_summary['mistakes'] ?? 0);
+            $this->cal_detail_left_lbl->text = sprintf('ミス %d回   ｜   %d日連続', $mis_val, $this->stats->get_daily_streak());
+            $this->cal_detail_right_lbl->text = sprintf('タイム %s', StatsManager::format_time($t_val));
+
+            $this->cal_detail_home_btn->visible = true;
+            $this->cal_detail_home_btn->text = 'ホームへもどる';
+            $this->_style_button($this->cal_detail_home_btn, self::ACCENT_TEAL, Color::WHITE, 16);
+            $this->cal_detail_play_btn->visible = false;
+        } else {
+            $card_sb = $this->_make_pill_style(new Color(1.0, 0.992, 0.976, 0.98), 22, true, Color::WHITE, 3);
+            $card_sb->content_margin_left = 16;
+            $card_sb->content_margin_right = 16;
+            $card_sb->content_margin_top = 14;
+            $card_sb->content_margin_bottom = 14;
+            $this->cal_detail_card->add_theme_stylebox_override('panel', $card_sb);
+
+            $this->cal_detail_date_lbl->text = sprintf('%d月%d日（%s）のデイリー', $this->cal_view_month, $this->cal_selected_day, $dow_s);
+            /** @var Color $tag_bg */
+            $tag_bg = $is_cleared ? new Color('#E3F5EB') : new Color('#F3EAE0');
+            /** @var Color $tag_col */
+            $tag_col = $is_cleared ? new Color('#287D5B') : self::TEXT_MUTED;
+            $no_mis = $is_cleared ? (bool) ($rec['no_mistake'] ?? ((int) ($rec['mistakes'] ?? 1) === 0)) : false;
+            $this->cal_detail_tag_lbl->text = $is_cleared ? ($no_mis ? '★ クリア済' : '✓ クリア済') : '未クリア';
+            $this->cal_detail_tag_lbl->add_theme_color_override('font_color', $tag_col);
+            $tag_sb = $this->_make_pill_style($tag_bg, 999, false);
+            $tag_sb->content_margin_left = 10;
+            $tag_sb->content_margin_right = 10;
+            $tag_sb->content_margin_top = 3;
+            $tag_sb->content_margin_bottom = 3;
+            $this->cal_detail_tag_panel->add_theme_stylebox_override('panel', $tag_sb);
+
+            $this->cal_detail_left_lbl->text = '幅9（61マス・9匹）';
+            if ($is_cleared) {
+                $this->cal_detail_right_lbl->text = sprintf('ベスト %s', StatsManager::format_time((float) ($rec['time'] ?? -1.0)));
+                $this->cal_detail_play_btn->text = 'もういちど遊ぶ';
+            } else {
+                $this->cal_detail_right_lbl->text = 'バックナンバー';
+                $this->cal_detail_play_btn->text = sprintf('%d/%d をプレイ', $this->cal_view_month, $this->cal_selected_day);
+            }
+
+            $this->cal_detail_home_btn->visible = true;
+            $this->cal_detail_home_btn->text = 'ホームへ';
+            $this->_style_button($this->cal_detail_home_btn, self::ACCENT_SOFT, self::TEXT_DARK, 16);
+            $this->cal_detail_play_btn->visible = true;
+        }
+    }
+
+    private function _on_calendar_stamp_landed(int $_year, int $_month, int $_day): void
+    {
+        $this->sfx->play('mole_pop', 0.04);
+        if ($this->hex_board_view !== null && $this->hex_board_view->haptics_enabled) {
+            HapticsHelper::vibrate(48, 230);
+        }
+
+        $days_in_m = StatsManager::get_days_in_month($this->cal_view_year, $this->cal_view_month);
+        $m_clears = $this->stats->get_month_clear_count($this->cal_view_year, $this->cal_view_month);
+        $was_first = (bool) ($this->cal_celebrate_summary['was_first_clear'] ?? false);
+
+        // Smoothly tween monthly progress fill + pop streak pill & celebration card!
+        $start_ratio = $this->cal_prog_ratio;
+        $target_ratio = (float) $m_clears / (float) maxi(1, $days_in_m);
+        $this->_update_calendar_progress_ui($m_clears, $days_in_m, $was_first);
+        $this->cal_prog_ratio = $start_ratio;
+        $tw = $this->create_tween();
+        $tw->tween_method(function (float $val): void {
+            $this->cal_prog_ratio = $val;
+            if ($this->cal_prog_fill_ctrl !== null) {
+                $this->cal_prog_fill_ctrl->queue_redraw();
+            }
+        }, $start_ratio, $target_ratio, 0.45)->set_trans(Tween::TRANS_CUBIC)->set_ease(Tween::EASE_OUT);
+        $this->_update_calendar_streak_ui(true);
+
+        if ($this->cal_streak_panel !== null) {
+            $this->cal_streak_panel->pivot_offset = $this->cal_streak_panel->size * 0.5;
+            $this->cal_streak_panel->scale = new Vector2(1.24, 1.24);
+            $stw = $this->create_tween();
+            $stw->tween_property($this->cal_streak_panel, 'scale', Vector2::ONE, 0.34)->set_trans(Tween::TRANS_BACK)->set_ease(Tween::EASE_OUT);
+        }
+
+        if ($this->cal_detail_card !== null) {
+            $this->cal_detail_card->pivot_offset = $this->cal_detail_card->size * 0.5;
+            $this->cal_detail_card->scale = new Vector2(1.05, 1.05);
+            $ctw = $this->create_tween();
+            $ctw->tween_property($this->cal_detail_card, 'scale', Vector2::ONE, 0.30)->set_trans(Tween::TRANS_BACK)->set_ease(Tween::EASE_OUT);
+        }
+    }
+
+    // =========================================================================
+    // SCREEN 3: GAMEPLAY (100% Honeycomb)
+    // =========================================================================
+    private function _build_game_view(): void
+    {
+        $this->game_view = new Control();
+        $this->game_view->set_anchors_preset(Control::PRESET_FULL_RECT);
+        $this->game_view->visible = false;
+        $this->add_child($this->game_view);
+
+        $margin = new MarginContainer();
+        $margin->set_anchors_preset(Control::PRESET_FULL_RECT);
+        $margin->add_theme_constant_override('margin_left', 18);
+        $margin->add_theme_constant_override('margin_right', 18);
+        $margin->add_theme_constant_override('margin_top', 40);
+        $margin->add_theme_constant_override('margin_bottom', 26);
+        $this->game_view->add_child($margin);
+
+        $vbox = new VBoxContainer();
+        $vbox->add_theme_constant_override('separation', 10);
+        $margin->add_child($vbox);
+
+        // Header
+        $header = new HBoxContainer();
+        $header->add_theme_constant_override('separation', 8);
+        $vbox->add_child($header);
+
+        $home_btn = new Button();
+        $home_btn->text = '';
+        $home_btn->custom_minimum_size = new Vector2(46, 44);
+        $this->_style_button($home_btn, self::CARD_COLOR, self::TEXT_DARK, 22);
+        $home_btn->pressed->connect(function (): void {
+            $this->sfx->play('ui_click');
+            if ($this->current_mode === GameMode::STAGE) {
+                $this->_open_stages_screen();
+            } elseif ($this->current_mode === GameMode::DAILY && $this->daily_launched_from_calendar) {
+                $this->_open_daily_calendar(false);
+            } else {
+                $this->_go_to_title();
+            }
+        });
+        $header->add_child($home_btn);
+        $this->_attach_centered_icon($home_btn, 'back', fn(): Color => self::TEXT_DARK, new Vector2(20, 20));
+
+        $this->mode_btn = new Button();
+        $this->mode_btn->text = '';
+        $this->mode_btn->custom_minimum_size = new Vector2(102, 44);
+        $this->_style_button($this->mode_btn, self::CARD_COLOR, self::TEXT_DARK, 22);
+        $this->mode_btn->pressed->connect(function (): void {
+            $this->sfx->play('ui_click');
+            if ($this->current_mode === GameMode::FREE) {
+                $this->_show_hex_size_modal(true);
+            } elseif ($this->current_mode === GameMode::STAGE) {
+                $this->_open_stages_screen();
+            } elseif ($this->current_mode === GameMode::DAILY) {
+                $this->_open_daily_calendar(false);
+            }
+        });
+        $header->add_child($this->mode_btn);
+
+        $mode_center = new CenterContainer();
+        $mode_center->set_anchors_preset(Control::PRESET_FULL_RECT);
+        $mode_center->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+        $this->mode_btn->add_child($mode_center);
+
+        $mode_hbox = new HBoxContainer();
+        $mode_hbox->add_theme_constant_override('separation', 5);
+        $mode_hbox->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+        $mode_center->add_child($mode_hbox);
+
+        $mode_hbox->add_child($this->_make_icon_ctrl('hex_badge', self::ACCENT_TEAL, new Vector2(16, 16)));
+
+        $this->mode_btn_lbl = new Label();
+        $this->mode_btn_lbl->text = '幅7 ▾';
+        $this->mode_btn_lbl->vertical_alignment = VERTICAL_ALIGNMENT_CENTER;
+        $this->mode_btn_lbl->add_theme_font_size_override('font_size', 15);
+        $this->mode_btn_lbl->add_theme_color_override('font_color', self::TEXT_DARK);
+        $this->mode_btn_lbl->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+        $mode_hbox->add_child($this->mode_btn_lbl);
+
+        $timer_wrap = new PanelContainer();
+        $timer_wrap->size_flags_horizontal = Control::SIZE_EXPAND_FILL;
+        $timer_wrap->add_theme_stylebox_override('panel', $this->_make_pill_style(self::CARD_COLOR, 22, true));
+        $header->add_child($timer_wrap);
+
+        $timer_center = new CenterContainer();
+        $timer_wrap->add_child($timer_center);
+
+        $timer_hbox = new HBoxContainer();
+        $timer_hbox->add_theme_constant_override('separation', 6);
+        $timer_center->add_child($timer_hbox);
+
+        $timer_hbox->add_child($this->_make_icon_ctrl('clock', self::TEXT_MUTED, new Vector2(18, 18)));
+
+        $this->timer_label = new Label();
+        $this->timer_label->text = '00:00.0';
+        $this->timer_label->horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER;
+        $this->timer_label->vertical_alignment = VERTICAL_ALIGNMENT_CENTER;
+        $this->timer_label->add_theme_font_size_override('font_size', 21);
+        $this->timer_label->add_theme_color_override('font_color', self::TEXT_DARK);
+        $timer_hbox->add_child($this->timer_label);
+
+        $this->mistake_badge = new PanelContainer();
+        $this->mistake_badge->custom_minimum_size = new Vector2(66, 44);
+        $this->mistake_badge->add_theme_stylebox_override('panel', $this->_make_pill_style(self::CARD_COLOR, 22, true));
+        $header->add_child($this->mistake_badge);
+
+        $mis_center = new CenterContainer();
+        $this->mistake_badge->add_child($mis_center);
+
+        $mis_hbox = new HBoxContainer();
+        $mis_hbox->add_theme_constant_override('separation', 5);
+        $mis_center->add_child($mis_hbox);
+
+        $this->mistake_icon = new Control();
+        $this->mistake_icon->custom_minimum_size = new Vector2(18, 18);
+        $this->mistake_icon->draw->connect(function (): void {
+            /** @var Color $col */
+            $col = ($this->mistakes_this_game > 0) ? Color::WHITE : self::TEXT_MUTED;
+            UiIcons::draw_icon($this->mistake_icon, 'rock_mistake', $col);
+        });
+        $mis_hbox->add_child($this->mistake_icon);
+
+        $this->mistake_label = new Label();
+        $this->mistake_label->text = '0';
+        $this->mistake_label->horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER;
+        $this->mistake_label->vertical_alignment = VERTICAL_ALIGNMENT_CENTER;
+        $this->mistake_label->add_theme_font_size_override('font_size', 17);
+        $this->mistake_label->add_theme_color_override('font_color', self::TEXT_MUTED);
+        $mis_hbox->add_child($this->mistake_label);
+
+        $settings_btn = new Button();
+        $settings_btn->text = '';
+        $settings_btn->custom_minimum_size = new Vector2(46, 44);
+        $this->_style_button($settings_btn, self::CARD_COLOR, self::TEXT_DARK, 22);
+        $settings_btn->pressed->connect(function (): void {
+            $this->sfx->play('ui_click');
+            $this->_show_settings_modal();
+        });
+        $header->add_child($settings_btn);
+        $this->_attach_centered_icon($settings_btn, 'settings', fn(): Color => self::TEXT_DARK, new Vector2(21, 21));
+
+        // Rule Sub-bar
+        $hint_bar = new PanelContainer();
+        $hint_bar->add_theme_stylebox_override('panel', $this->_make_pill_style(self::ACCENT_SOFT, 14, false));
+        $vbox->add_child($hint_bar);
+
+        $hint_lbl = new Label();
+        $hint_lbl->text = '1色に1匹 ・ 3方向の直線に1匹ずつ';
+        $hint_lbl->horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER;
+        $hint_lbl->add_theme_font_size_override('font_size', 13);
+        $hint_lbl->add_theme_color_override('font_color', self::TEXT_MUTED);
+        $hint_bar->add_child($hint_lbl);
+
+        // Progress Mole Indicator
+        $ind_center = new CenterContainer();
+        $vbox->add_child($ind_center);
+
+        $ind_panel = new PanelContainer();
+        $ind_panel->add_theme_stylebox_override('panel', $this->_make_pill_style(self::CARD_COLOR, 20, true));
+        $ind_center->add_child($ind_panel);
+
+        $this->indicator_hbox = new HBoxContainer();
+        $this->indicator_hbox->add_theme_constant_override('separation', 6);
+        $ind_panel->add_child($this->indicator_hbox);
+
+        // 3-Direction Guide Bar (above white rounded board card)
+        $guide_bar = new CenterContainer();
+        $vbox->add_child($guide_bar);
+
+        $guide_hbox = new HBoxContainer();
+        $guide_hbox->add_theme_constant_override('separation', 12);
+        $guide_bar->add_child($guide_hbox);
+
+        $guide_lbl = new Label();
+        $guide_lbl->text = 'ガイド';
+        $guide_lbl->vertical_alignment = VERTICAL_ALIGNMENT_CENTER;
+        $guide_lbl->add_theme_font_size_override('font_size', 13);
+        $guide_lbl->add_theme_color_override('font_color', self::TEXT_MUTED);
+        $guide_hbox->add_child($guide_lbl);
+
+        $this->hex_guide_btns->clear();
+        $this->hex_guide_icons->clear();
+        /** @var GDArray<int> $axis_order */
+        $axis_order = collect([0, 2, 1]); // ↘, ↔, ↙
+        foreach ($axis_order as $ax_idx_var) {
+            $ax_idx = (int) $ax_idx_var;
+            $gbtn = new Button();
+            $gbtn->custom_minimum_size = new Vector2(68, 38);
+            $gbtn->focus_mode = Control::FOCUS_NONE;
+            $captured_ax = $ax_idx;
+            $gbtn->pressed->connect(function () use ($captured_ax): void {
+                if ($this->hex_board_view !== null) {
+                    $this->hex_board_view->toggle_guide_axis($captured_ax);
+                }
+            });
+            $guide_hbox->add_child($gbtn);
+            $this->hex_guide_btns->append($gbtn);
+
+            $icon = new Control();
+            $icon->set_anchors_preset(Control::PRESET_FULL_RECT);
+            $icon->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+            $icon->draw->connect(function () use ($icon, $captured_ax): void {
+                $is_on = ($this->hex_board_view !== null && $this->hex_board_view->active_guide_axis === $captured_ax);
+                HexBoardView::draw_guide_arrow_icon($icon, $captured_ax, $is_on);
+            });
+            $gbtn->add_child($icon);
+            $this->hex_guide_icons->append($icon);
+        }
+
+        // Board Card
+        $board_outer = new CenterContainer();
+        $board_outer->size_flags_vertical = Control::SIZE_EXPAND_FILL;
+        $vbox->add_child($board_outer);
+
+        $board_card = new PanelContainer();
+        $board_card->add_theme_stylebox_override('panel', $this->_make_pill_style(self::CARD_COLOR, 20, true));
+        $board_outer->add_child($board_card);
+
+        $this->hex_board_view = new HexBoardView();
+        $this->hex_board_view->custom_minimum_size = new Vector2(468, 468);
+        $this->hex_board_view->auto_x_enabled = (bool) $this->stats->get_setting('auto_x', false);
+        $this->hex_board_view->haptics_enabled = (bool) $this->stats->get_setting('haptics', true);
+        $this->hex_board_view->state_changed->connect($this->_on_board_state_changed(...));
+        $this->hex_board_view->mistake_occurred->connect($this->_on_mistake_occurred(...));
+        $this->hex_board_view->correct_mole_placed->connect($this->_on_correct_mole_placed(...));
+        $this->hex_board_view->puzzle_solved->connect($this->_on_puzzle_solved(...));
+        $this->hex_board_view->guide_axis_changed->connect($this->_on_hex_guide_axis_changed(...));
+        $this->hex_board_view->sfx_requested->connect(function (string $sfx_name, float $jitter): void {
+            $this->sfx->play($sfx_name, $jitter);
+        });
+        $this->hex_board_view->sfx_pitched_requested->connect(function (string $sfx_name, float $pitch): void {
+            $this->sfx->play_pitched($sfx_name, $pitch);
+        });
+        $board_card->add_child($this->hex_board_view);
+        $this->_refresh_hex_guide_buttons(-1);
+
+        // Operation Hint
+        $op_hint = new Label();
+        if (OS::has_feature('web') && !OS::has_feature('web_android') && !OS::has_feature('web_ios')) {
+            $op_hint->text = 'クリック/ドラッグ：草をふむ   ｜   長押し/右クリック：モグラ';
+        } else {
+            $op_hint->text = 'タップ / なぞる：草をふむ   ｜   長押し：モグラを引っこ抜く';
+        }
+        $op_hint->horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER;
+        $op_hint->add_theme_font_size_override('font_size', 12);
+        $op_hint->add_theme_color_override('font_color', self::TEXT_MUTED);
+        $vbox->add_child($op_hint);
+
+        // Footer (4 polished icon + caption action buttons)
+        $footer = new HBoxContainer();
+        $footer->add_theme_constant_override('separation', 8);
+        $vbox->add_child($footer);
+
+        $this->undo_btn = new Button();
+        $this->undo_btn->text = '';
+        $this->undo_btn->size_flags_horizontal = Control::SIZE_EXPAND_FILL;
+        $this->undo_btn->custom_minimum_size = new Vector2(0, 62);
+        $this->_style_button($this->undo_btn, self::CARD_COLOR, self::TEXT_DARK, 18);
+        $this->undo_btn->pressed->connect($this->_on_undo_pressed(...));
+        $footer->add_child($this->undo_btn);
+        $undo_parts = $this->_build_footer_icon_content($this->undo_btn, '戻す', function (Control $ctrl): void {
+            /** @var Color $col */
+            $col = $this->undo_btn->disabled ? self::TEXT_MUTED->lerp(self::BG_COLOR, 0.45) : self::TEXT_DARK;
+            UiIcons::draw_icon($ctrl, 'undo', $col);
+        });
+        $this->undo_icon = $undo_parts['icon'];
+        $this->undo_lbl = $undo_parts['label'];
+
+        $this->clear_x_btn = new Button();
+        $this->clear_x_btn->text = '';
+        $this->clear_x_btn->size_flags_horizontal = Control::SIZE_EXPAND_FILL;
+        $this->clear_x_btn->custom_minimum_size = new Vector2(0, 62);
+        $this->_style_button($this->clear_x_btn, self::CARD_COLOR, self::TEXT_DARK, 18);
+        $this->clear_x_btn->pressed->connect(function (): void {
+            if ($this->hex_board_view->clear_normal_crosses()) {
+                $this->_refresh_undo_button();
+            }
+        });
+        $footer->add_child($this->clear_x_btn);
+        $clear_parts = $this->_build_footer_icon_content($this->clear_x_btn, '草もどし', function (Control $ctrl): void {
+            UiIcons::draw_icon($ctrl, 'grass_reset', self::ACCENT_GREEN->darkened(0.12));
+        });
+        $this->clear_x_icon = $clear_parts['icon'];
+        $this->clear_x_lbl = $clear_parts['label'];
+
+        $this->auto_x_btn = new Button();
+        $this->auto_x_btn->text = '';
+        $this->auto_x_btn->size_flags_horizontal = Control::SIZE_EXPAND_FILL;
+        $this->auto_x_btn->custom_minimum_size = new Vector2(0, 62);
+        $this->auto_x_btn->pressed->connect(function (): void {
+            $this->sfx->play('ui_click');
+            $this->_on_toggle_auto_x();
+        });
+        $footer->add_child($this->auto_x_btn);
+        $auto_parts = $this->_build_footer_icon_content($this->auto_x_btn, 'オート OFF', function (Control $ctrl): void {
+            /** @var Color $col */
+            $col = ($this->hex_board_view !== null && $this->hex_board_view->auto_x_enabled) ? Color::WHITE : self::TEXT_MUTED;
+            UiIcons::draw_icon($ctrl, 'auto_sparkle', $col);
+        });
+        $this->auto_x_icon = $auto_parts['icon'];
+        $this->auto_x_lbl = $auto_parts['label'];
+        $this->_refresh_auto_x_button();
+
+        $this->new_board_btn = new Button();
+        $this->new_board_btn->text = '';
+        $this->new_board_btn->size_flags_horizontal = Control::SIZE_EXPAND_FILL;
+        $this->new_board_btn->custom_minimum_size = new Vector2(0, 62);
+        $this->_style_button($this->new_board_btn, self::ACCENT_BROWN, Color::WHITE, 18);
+        $this->new_board_btn->pressed->connect(function (): void {
+            $this->sfx->play('ui_click');
+            $this->_restart_current_mode();
+        });
+        $footer->add_child($this->new_board_btn);
+        $new_parts = $this->_build_footer_icon_content($this->new_board_btn, '新規', function (Control $ctrl): void {
+            UiIcons::draw_icon($ctrl, 'refresh', Color::WHITE);
+        }, Color::WHITE);
+        $this->new_board_icon = $new_parts['icon'];
+        $this->new_board_lbl = $new_parts['label'];
+    }
+
+    private function _attach_centered_icon(Button $btn, string $icon_name, callable $color_fn, Vector2 $icon_sz): Control
+    {
+        $center = new CenterContainer();
+        $center->set_anchors_preset(Control::PRESET_FULL_RECT);
+        $center->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+        $btn->add_child($center);
+
+        $icon = new Control();
+        $icon->custom_minimum_size = $icon_sz;
+        $icon->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+        $icon->draw->connect(function () use ($icon, $icon_name, $color_fn): void {
+            UiIcons::draw_icon($icon, $icon_name, $color_fn());
+        });
+        $center->add_child($icon);
+        return $icon;
+    }
+
+    /**
+     * @return GDDictionary<string, mixed>
+     */
+    private function _build_footer_icon_content(Button $btn, string $caption, callable $draw_fn, Color $label_col = self::TEXT_DARK): GDDictionary
+    {
+        $center = new CenterContainer();
+        $center->set_anchors_preset(Control::PRESET_FULL_RECT);
+        $center->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+        $btn->add_child($center);
+
+        $col_box = new VBoxContainer();
+        $col_box->add_theme_constant_override('separation', 3);
+        $col_box->alignment = BoxContainer::ALIGNMENT_CENTER;
+        $col_box->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+        $center->add_child($col_box);
+
+        $icon_wrap = new CenterContainer();
+        $icon_wrap->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+        $col_box->add_child($icon_wrap);
+
+        $icon = new Control();
+        $icon->custom_minimum_size = new Vector2(24, 24);
+        $icon->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+        $icon->draw->connect(function () use ($icon, $draw_fn): void {
+            $draw_fn($icon);
+        });
+        $icon_wrap->add_child($icon);
+
+        $lbl = new Label();
+        $lbl->text = $caption;
+        $lbl->horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER;
+        $lbl->add_theme_font_size_override('font_size', 11);
+        $lbl->add_theme_color_override('font_color', $label_col);
+        $lbl->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+        $col_box->add_child($lbl);
+
+        return dict(['icon' => $icon, 'label' => $lbl]);
+    }
+
+    // =========================================================================
+    // NAVIGATION & GAME LAUNCH
+    // =========================================================================
+    private function _switch_screen(int $target, bool $animate = true): void
+    {
+        $this->_close_modals();
+        $this->current_screen = $target;
+        if ($target !== Screen::GAME) {
+            $this->timer_running = false;
+        }
+
+        /** @var GDArray $views */
+        $views = collect([
+            [Screen::SPLASH, $this->splash_view],
+            [Screen::TITLE, $this->title_view],
+            [Screen::STAGES, $this->stages_view],
+            [Screen::DAILY_CALENDAR, $this->daily_calendar_view],
+            [Screen::GAME, $this->game_view],
+        ]);
+        foreach ($views as $pair_var) {
+            /** @var GDArray $pair */
+            $pair = $pair_var;
+            $k = (int) $pair[0];
+            /** @var ?Control $v */
+            $v = $pair[1];
+            if ($v === null) {
+                continue;
+            }
+            if ($k === $target) {
+                $v->visible = true;
+                if ($animate) {
+                    $v->modulate->a = 0.0;
+                    $v->position->y = 14.0;
+                    $tw = $this->create_tween()->set_parallel(true);
+                    $tw->tween_property($v, 'modulate:a', 1.0, 0.22)->set_ease(Tween::EASE_OUT);
+                    $tw->tween_property($v, 'position:y', 0.0, 0.24)->set_trans(Tween::TRANS_CUBIC)->set_ease(Tween::EASE_OUT);
+                } else {
+                    $v->modulate->a = 1.0;
+                    $v->position->y = 0.0;
+                }
+            } else {
+                $v->visible = false;
+            }
+        }
+    }
+
+    private function _go_to_title(): void
+    {
+        $this->_refresh_title_ui();
+        $this->_switch_screen(Screen::TITLE, true);
+    }
+
+    private static function _hex_short(int $radius): string
+    {
+        return sprintf('幅%d', 2 * $radius + 1);
+    }
+
+    private static function _hex_label(int $radius): string
+    {
+        $d = 2 * $radius + 1;
+        $cells = 3 * $radius * $radius + 3 * $radius + 1;
+        $tier = match (true) {
+            $radius === 3 => '初級',
+            $radius === 4 => '中級',
+            $radius >= 5 => '上級',
+            default => '入門',
+        };
+        return sprintf('幅%d（%s・%d匹 / %dマス）', $d, $tier, $d, $cells);
+    }
+
+    private function _start_free_game(int $radius): void
+    {
+        $this->current_mode = GameMode::FREE;
+        $this->current_hex_radius = $radius;
+        $this->stats->set_setting('last_hex_radius', $radius);
+        $this->mode_btn_lbl->text = sprintf('%s ▾', self::_hex_short($radius));
+        $this->new_board_lbl->text = '新規';
+        $this->_switch_screen(Screen::GAME, true);
+        $this->_launch_hex_generation($radius, 0);
+    }
+
+    private function _start_stage_game(int $stage_id): void
+    {
+        $this->current_mode = GameMode::STAGE;
+        $this->current_stage_id = clampi($stage_id, 1, StatsManager::TOTAL_STAGES);
+        $radius = StatsManager::get_stage_radius($this->current_stage_id);
+        $seed_val = StatsManager::get_stage_seed($this->current_stage_id);
+        $this->mode_btn_lbl->text = sprintf('Stage %d', $this->current_stage_id);
+        $this->new_board_lbl->text = 'やり直す';
+        $this->_switch_screen(Screen::GAME, true);
+        $this->_launch_hex_generation($radius, $seed_val);
+    }
+
+    private function _start_daily_game(): void
+    {
+        /** @var GDDictionary $td */
+        $td = Time::get_date_dict_from_system();
+        $this->_start_daily_for_date((int) $td['year'], (int) $td['month'], (int) $td['day'], false);
+    }
+
+    private function _start_daily_for_date(int $year, int $month, int $day, bool $from_calendar = false): void
+    {
+        $this->current_mode = GameMode::DAILY;
+        $this->current_daily_year = $year;
+        $this->current_daily_month = $month;
+        $this->current_daily_day = $day;
+        $this->current_daily_key = StatsManager::make_date_key($year, $month, $day);
+        $this->daily_launched_from_calendar = $from_calendar;
+        $seed_val = StatsManager::get_seed_for_date($year, $month, $day);
+        $this->mode_btn_lbl->text = sprintf('%d/%d', $month, $day);
+        $this->new_board_lbl->text = 'やり直す';
+        $this->_switch_screen(Screen::GAME, true);
+        $this->_launch_hex_generation(StatsManager::DAILY_RADIUS, $seed_val);
+    }
+
+    private function _restart_current_mode(): void
+    {
+        if ($this->current_mode === GameMode::FREE) {
+            $this->_launch_hex_generation($this->current_hex_radius, 0);
+        } elseif ($this->current_mode === GameMode::STAGE) {
+            $this->_launch_hex_generation(StatsManager::get_stage_radius($this->current_stage_id), StatsManager::get_stage_seed($this->current_stage_id));
+        } else {
+            $this->_launch_hex_generation(StatsManager::DAILY_RADIUS, StatsManager::get_seed_for_date($this->current_daily_year, $this->current_daily_month, $this->current_daily_day));
+        }
+    }
+
+    private function _launch_hex_generation(int $radius, int $seed_val): void
+    {
+        if ($this->is_generating) {
+            return;
+        }
+        $this->_close_modals();
+        $this->timer_running = false;
+        $this->elapsed_time = 0.0;
+        $this->mistakes_this_game = 0;
+        $this->_refresh_mistake_badge(false);
+        $this->timer_label->text = '00:00.0';
+
+        $this->is_generating = true;
+        $this->loading_overlay->visible = true;
+        $this->gen_result = dict();
+        if (OS::has_feature('web')) {
+            $this->call_deferred('_generate_board_sync', $radius, $seed_val);
+        } else {
+            $this->gen_task_id = WorkerThreadPool::add_task(function () use ($radius, $seed_val): void {
+                $this->gen_result = HexBoardGenerator::generate($radius, $seed_val);
+            });
+        }
+    }
+
+    private function _generate_board_sync(int $radius, int $seed_val): void
+    {
+        await($this->get_tree()->process_frame);
+        $puzzle = HexBoardGenerator::generate($radius, $seed_val);
+        $this->is_generating = false;
+        $this->loading_overlay->visible = false;
+        $this->_on_board_generated($puzzle);
+    }
+
+    private function _on_board_generated(GDDictionary $puzzle): void
+    {
+        $this->hex_board_view->setup_board($puzzle);
+        $this->_refresh_mistake_badge(false);
+        $this->_refresh_auto_x_button();
+        $this->_rebuild_indicators((int) $puzzle['size']);
+        $this->_refresh_undo_button();
+        $this->timer_running = true;
+    }
+
+    private function _on_hex_guide_axis_changed(int $axis_idx): void
+    {
+        $this->_refresh_hex_guide_buttons($axis_idx);
+    }
+
+    private function _refresh_hex_guide_buttons(int $active_axis): void
+    {
+        /** @var GDArray<int> $axis_order */
+        $axis_order = collect([0, 2, 1]);
+        $cnt = mini($this->hex_guide_btns->size(), $axis_order->size());
+        for ($i = 0; $i < $cnt; $i++) {
+            $is_on = ($active_axis === (int) $axis_order[$i]);
+            /** @var Color $bg */
+            $bg = $is_on ? self::ACCENT_TEAL : self::CARD_COLOR;
+            /** @var Color $border_col */
+            $border_col = $is_on ? self::ACCENT_TEAL->darkened(0.15) : new Color('#D9CEC2');
+            $this->_style_button($this->hex_guide_btns[$i], $bg, $is_on ? Color::WHITE : self::TEXT_DARK, 19, $border_col, 2);
+            if ($i < $this->hex_guide_icons->size()) {
+                $this->hex_guide_icons[$i]->queue_redraw();
+            }
+        }
+    }
+
+    private function _rebuild_indicators(int $n): void
+    {
+        foreach ($this->indicator_hbox->get_children() as $ch) {
+            $ch->queue_free();
+        }
+
+        /** @var GDArray<Color> $pal */
+        $pal = HexBoardView::PALETTE;
+        $icon_sz = ($n <= 7) ? 34 : (($n <= 9) ? 28 : 25);
+        $this->indicator_hbox->add_theme_constant_override('separation', ($n >= 10) ? 4 : 6);
+        for ($i = 0; $i < $n; $i++) {
+            $slot = new Control();
+            $slot->custom_minimum_size = new Vector2($icon_sz, $icon_sz + 4);
+
+            $tex_rect = new TextureRect();
+            $tex_rect->name = 'Icon';
+            $tex_rect->texture = $this->tex_mole_sil;
+            $tex_rect->expand_mode = TextureRect::EXPAND_IGNORE_SIZE;
+            $tex_rect->stretch_mode = TextureRect::STRETCH_KEEP_ASPECT_CENTERED;
+            $tex_rect->custom_minimum_size = new Vector2($icon_sz, $icon_sz);
+            $tex_rect->size = new Vector2($icon_sz, $icon_sz);
+            $tex_rect->modulate = $pal[$i % $pal->size()];
+            $slot->add_child($tex_rect);
+
+            $dot = new ColorRect();
+            $dot->name = 'Dot';
+            $dot->color = $pal[$i % $pal->size()];
+            $dot->size = ($n >= 10) ? new Vector2(8, 8) : new Vector2(9, 9);
+            $dot->position = new Vector2($icon_sz - $dot->size->x, $icon_sz - 7);
+            $dot->visible = false;
+            $slot->add_child($dot);
+
+            $this->indicator_hbox->add_child($slot);
+        }
+    }
+
+    private function _on_board_state_changed(GDArray $region_status): void
+    {
+        $this->_refresh_undo_button();
+        /** @var GDArray<Color> $pal */
+        $pal = HexBoardView::PALETTE;
+        /** @var GDArray<Node> $slots */
+        $slots = $this->indicator_hbox->get_children();
+        $cnt = mini($slots->size(), $region_status->size());
+        for ($i = 0; $i < $cnt; $i++) {
+            /** @var Node $slot_node */
+            $slot_node = $slots[$i];
+            /** @var TextureRect $tex_rect */
+            $tex_rect = $slot_node->get_node('Icon');
+            /** @var ColorRect $dot */
+            $dot = $slot_node->get_node('Dot');
+            $st = (int) $region_status[$i];
+            if ($st === 0) {
+                $tex_rect->texture = $this->tex_mole_sil;
+                $tex_rect->modulate = $pal[$i % $pal->size()];
+                $dot->visible = false;
+            } elseif ($st === 1) {
+                $tex_rect->texture = $this->tex_mole_happy;
+                $tex_rect->modulate = Color::WHITE;
+                $dot->visible = true;
+            } else {
+                $tex_rect->texture = $this->tex_mole_panic;
+                $tex_rect->modulate = Color::WHITE;
+                $dot->visible = true;
+            }
+        }
+    }
+
+    private function _on_mistake_occurred(): void
+    {
+        $this->mistakes_this_game += 1;
+        $this->_refresh_mistake_badge(true);
+    }
+
+    private function _refresh_mistake_badge(bool $animate = false): void
+    {
+        if ($this->mistake_label === null || $this->mistake_badge === null) {
+            return;
+        }
+        $this->mistake_label->text = sprintf('%d', $this->mistakes_this_game);
+        if ($this->mistakes_this_game === 0) {
+            $this->mistake_badge->add_theme_stylebox_override('panel', $this->_make_pill_style(self::CARD_COLOR, 22, true));
+            $this->mistake_label->add_theme_color_override('font_color', self::TEXT_MUTED);
+        } else {
+            $this->mistake_badge->add_theme_stylebox_override('panel', $this->_make_pill_style(self::ACCENT_RED, 22, true));
+            $this->mistake_label->add_theme_color_override('font_color', Color::WHITE);
+        }
+        if ($this->mistake_icon !== null) {
+            $this->mistake_icon->queue_redraw();
+        }
+        if ($animate) {
+            $this->mistake_badge->pivot_offset = $this->mistake_badge->size * 0.5;
+            $this->mistake_badge->scale = new Vector2(1.28, 1.28);
+            $tw = $this->create_tween();
+            $tw->tween_property($this->mistake_badge, 'scale', Vector2::ONE, 0.25)->set_trans(Tween::TRANS_BACK)->set_ease(Tween::EASE_OUT);
+        }
+    }
+
+    private function _on_correct_mole_placed(int $region_id): void
+    {
+        /** @var GDArray<Node> $slots */
+        $slots = $this->indicator_hbox->get_children();
+        if ($region_id >= 0 && $region_id < $slots->size()) {
+            /** @var Control $slot */
+            $slot = $slots[$region_id];
+            $slot->pivot_offset = $slot->size * 0.5;
+            $slot->scale = new Vector2(1.45, 1.45);
+            $tw = $this->create_tween();
+            $tw->tween_property($slot, 'scale', Vector2::ONE, 0.32)->set_trans(Tween::TRANS_BACK)->set_ease(Tween::EASE_OUT);
+        }
+    }
+
+    private function _refresh_undo_button(): void
+    {
+        if ($this->undo_btn === null || $this->hex_board_view === null) {
+            return;
+        }
+        $this->undo_btn->disabled = !$this->hex_board_view->can_undo();
+        /** @var Color $col */
+        $col = $this->undo_btn->disabled ? self::TEXT_MUTED->lerp(self::BG_COLOR, 0.45) : self::TEXT_DARK;
+        if ($this->undo_lbl !== null) {
+            $this->undo_lbl->add_theme_color_override('font_color', $col);
+        }
+        if ($this->undo_icon !== null) {
+            $this->undo_icon->queue_redraw();
+        }
+    }
+
+    private function _on_undo_pressed(): void
+    {
+        $this->hex_board_view->undo();
+        $this->_refresh_undo_button();
+    }
+
+    private function _on_toggle_auto_x(): void
+    {
+        $next_val = !$this->hex_board_view->auto_x_enabled;
+        $this->hex_board_view->auto_x_enabled = $next_val;
+        $this->stats->set_setting('auto_x', $next_val);
+        $this->_refresh_auto_x_button();
+    }
+
+    private function _refresh_auto_x_button(): void
+    {
+        if ($this->auto_x_btn === null || $this->hex_board_view === null) {
+            return;
+        }
+        if ($this->hex_board_view->auto_x_enabled) {
+            $this->auto_x_lbl->text = 'オート ON';
+            $this->auto_x_lbl->add_theme_color_override('font_color', Color::WHITE);
+            $this->_style_button($this->auto_x_btn, self::ACCENT_GREEN, Color::WHITE, 18);
+        } else {
+            $this->auto_x_lbl->text = 'オート OFF';
+            $this->auto_x_lbl->add_theme_color_override('font_color', self::TEXT_MUTED);
+            $this->_style_button($this->auto_x_btn, self::CARD_COLOR, self::TEXT_MUTED, 18);
+        }
+        if ($this->auto_x_icon !== null) {
+            $this->auto_x_icon->queue_redraw();
+        }
+    }
+
+    private function _on_puzzle_solved(): void
+    {
+        $this->timer_running = false;
+        /** @var GDDictionary<string, mixed> $summary */
+        $summary = dict();
+        if ($this->current_mode === GameMode::FREE) {
+            $summary = $this->stats->record_hex_clear($this->current_hex_radius, $this->elapsed_time, $this->mistakes_this_game);
+        } elseif ($this->current_mode === GameMode::STAGE) {
+            $summary = $this->stats->record_stage_clear($this->current_stage_id, $this->elapsed_time, $this->mistakes_this_game);
+        } else {
+            $summary = $this->stats->record_daily_clear($this->current_daily_key, $this->elapsed_time, $this->mistakes_this_game);
+        }
+
+        await($this->get_tree()->create_timer(0.85)->timeout);
+        if ($this->current_mode === GameMode::DAILY) {
+            $this->_open_daily_calendar(true, $summary);
+        } else {
+            $this->_show_clear_modal($summary);
+        }
+    }
+
+    // =========================================================================
+    // MODALS
+    // =========================================================================
+    private function _close_modals(): void
+    {
+        foreach ($this->modal_layer->get_children() as $ch) {
+            $ch->queue_free();
+        }
+        $this->modal_layer->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+        if ($this->current_screen === Screen::GAME && $this->hex_board_view !== null && !$this->hex_board_view->is_solved && !$this->is_generating) {
+            $this->timer_running = true;
+        }
+    }
+
+    private function _create_modal_shell(string $title_text, bool $close_on_backdrop = true): VBoxContainer
+    {
+        $this->_close_modals();
+        $this->timer_running = false;
+        $this->modal_layer->mouse_filter = Control::MOUSE_FILTER_STOP;
+
+        $backdrop = new ColorRect();
+        $backdrop->color = new Color(0.18, 0.12, 0.08, 0.45);
+        $backdrop->set_anchors_preset(Control::PRESET_FULL_RECT);
+        if ($close_on_backdrop) {
+            $backdrop->gui_input->connect(function (InputEvent $ev): void {
+                if ($ev instanceof InputEventMouseButton) {
+                    /** @var InputEventMouseButton $mb */
+                    $mb = $ev;
+                    if ($mb->pressed) {
+                        $this->sfx->play('ui_click');
+                        $this->_close_modals();
+                    }
+                }
+            });
+        }
+        $this->modal_layer->add_child($backdrop);
+
+        $center = new CenterContainer();
+        $center->set_anchors_preset(Control::PRESET_FULL_RECT);
+        $center->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+        $this->modal_layer->add_child($center);
+
+        $card = new PanelContainer();
+        $card->custom_minimum_size = new Vector2(444, 0);
+        $sb = $this->_make_pill_style(self::BG_COLOR, 26, true, self::ACCENT_SOFT, 2);
+        $sb->content_margin_left = 22;
+        $sb->content_margin_right = 22;
+        $sb->content_margin_top = 22;
+        $sb->content_margin_bottom = 22;
+        $card->add_theme_stylebox_override('panel', $sb);
+        $center->add_child($card);
+
+        $card->scale = new Vector2(0.88, 0.88);
+        $card->modulate->a = 0.0;
+        $tw = $this->create_tween()->set_parallel(true);
+        $tw->tween_property($card, 'scale', Vector2::ONE, 0.22)->set_trans(Tween::TRANS_BACK)->set_ease(Tween::EASE_OUT);
+        $tw->tween_property($card, 'modulate:a', 1.0, 0.16);
+
+        $vbox = new VBoxContainer();
+        $vbox->add_theme_constant_override('separation', 12);
+        $card->add_child($vbox);
+
+        $title = new Label();
+        $title->text = $title_text;
+        $title->horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER;
+        $title->add_theme_font_size_override('font_size', 21);
+        $title->add_theme_color_override('font_color', self::TEXT_DARK);
+        $this->_apply_extrabold($title);
+        $vbox->add_child($title);
+
+        return $vbox;
+    }
+
+    private function _show_hex_size_modal(bool $start_immediately): void
+    {
+        $vbox = $this->_create_modal_shell('草原サイズをえらぶ');
+        foreach (self::AVAILABLE_HEX_RADII as $rad_var) {
+            $rad = (int) $rad_var;
+            $st = $this->stats->get_hex_stats($rad);
+            $best_str = StatsManager::format_time((float) ($st['best_time'] ?? -1.0));
+            $clears = (int) ($st['clears'] ?? 0);
+            $btn = new Button();
+            $btn->text = sprintf("%s\nベスト %s ／ %d勝", self::_hex_label($rad), $best_str, $clears);
+            $btn->custom_minimum_size = new Vector2(0, 62);
+            $btn->add_theme_font_size_override('font_size', 15);
+            if ($rad === $this->current_hex_radius) {
+                $this->_style_button($btn, self::ACCENT_TEAL, Color::WHITE, 16);
+            } else {
+                $this->_style_button($btn, self::CARD_COLOR, self::TEXT_DARK, 16);
+            }
+            $chosen_rad = $rad;
+            $btn->pressed->connect(function () use ($chosen_rad, $start_immediately): void {
+                $this->sfx->play('ui_click');
+                $this->current_hex_radius = $chosen_rad;
+                $this->stats->set_setting('last_hex_radius', $chosen_rad);
+                if ($start_immediately) {
+                    $this->_start_free_game($chosen_rad);
+                } else {
+                    $this->_refresh_title_ui();
+                    $this->_close_modals();
+                }
+            });
+            $vbox->add_child($btn);
+        }
+
+        $cancel = new Button();
+        $cancel->text = 'とじる';
+        $cancel->custom_minimum_size = new Vector2(0, 44);
+        $this->_style_button($cancel, self::ACCENT_SOFT, self::TEXT_MUTED, 14);
+        $cancel->pressed->connect(function (): void {
+            $this->sfx->play('ui_click');
+            $this->_close_modals();
+        });
+        $vbox->add_child($cancel);
+    }
+
+    private function _show_howto_modal(): void
+    {
+        $vbox = $this->_create_modal_shell('あそびかた');
+
+        /** @var GDArray $steps */
+        $steps = collect([
+            dict([
+                'title' => '① 1色に1匹・3方向の直線に1匹ずつ',
+                'desc' => "それぞれの色エリアに1匹ずつ、さらに\n↘・↔・↙ のどの直線にも1匹ずつモグラがいます。",
+                'step' => 1,
+            ]),
+            dict([
+                'title' => '② タップ / なぞりで「草をふむ」',
+                'desc' => "モグラがいないマスは草をふんでマーク。\n盤面上のガイドボタンで3方向の列を確認できます。",
+                'step' => 2,
+            ]),
+            dict([
+                'title' => '③ 長押しでモグラを引っこ抜く！',
+                'desc' => "ここだ！というマスを長押しでスポン！\nいない場所を掘ると硬い岩が出てミスになります。",
+                'step' => 3,
+            ]),
+        ]);
+
+        foreach ($steps as $s_var) {
+            /** @var GDDictionary<string, mixed> $s_dict */
+            $s_dict = $s_var;
+            $card = new PanelContainer();
+            $psb = $this->_make_pill_style(self::CARD_COLOR, 16, false);
+            $psb->content_margin_left = 12;
+            $psb->content_margin_right = 12;
+            $psb->content_margin_top = 10;
+            $psb->content_margin_bottom = 10;
+            $card->add_theme_stylebox_override('panel', $psb);
+            $vbox->add_child($card);
+
+            $row = new HBoxContainer();
+            $row->add_theme_constant_override('separation', 12);
+            $card->add_child($row);
+
+            $illus = new Control();
+            $illus->custom_minimum_size = new Vector2(76, 68);
+            $step_id = (int) $s_dict['step'];
+            $illus->draw->connect(function () use ($illus, $step_id): void {
+                $this->_draw_howto_illustration($illus, $step_id);
+            });
+            $row->add_child($illus);
+
+            $tvbox = new VBoxContainer();
+            $tvbox->size_flags_horizontal = Control::SIZE_EXPAND_FILL;
+            $tvbox->alignment = BoxContainer::ALIGNMENT_CENTER;
+            $tvbox->add_theme_constant_override('separation', 3);
+            $row->add_child($tvbox);
+
+            $t_lbl = new Label();
+            $t_lbl->text = (string) $s_dict['title'];
+            $t_lbl->add_theme_font_size_override('font_size', 14);
+            $t_lbl->add_theme_color_override('font_color', self::TEXT_DARK);
+            $tvbox->add_child($t_lbl);
+
+            $d_lbl = new Label();
+            $d_lbl->text = (string) $s_dict['desc'];
+            $d_lbl->autowrap_mode = TextServer::AUTOWRAP_WORD_SMART;
+            $d_lbl->add_theme_font_size_override('font_size', 12);
+            $d_lbl->add_theme_color_override('font_color', self::TEXT_MUTED);
+            $tvbox->add_child($d_lbl);
+        }
+
+        $try_btn = new Button();
+        $try_btn->text = '入門（幅5）を遊んでみる';
+        $try_btn->custom_minimum_size = new Vector2(0, 50);
+        $try_btn->add_theme_font_size_override('font_size', 16);
+        $this->_style_button($try_btn, self::ACCENT_TEAL, Color::WHITE, 16);
+        $try_btn->pressed->connect(function (): void {
+            $this->sfx->play('ui_click');
+            $this->_start_free_game(2);
+        });
+        $vbox->add_child($try_btn);
+
+        $close_btn = new Button();
+        $close_btn->text = 'とじる';
+        $close_btn->custom_minimum_size = new Vector2(0, 44);
+        $this->_style_button($close_btn, self::ACCENT_SOFT, self::TEXT_DARK, 14);
+        $close_btn->pressed->connect(function (): void {
+            $this->sfx->play('ui_click');
+            $this->_close_modals();
+        });
+        $vbox->add_child($close_btn);
+    }
+
+    private function _draw_howto_illustration(Control $c, int $step_id): void
+    {
+        /** @var Vector2 $mid */
+        $mid = $c->size * 0.5;
+        if ($step_id === 1) {
+            // Mini 7-cell flower hex with 3-axis lines crossing center
+            $r = 12.5;
+            /** @var GDArray<Vector2> $offs */
+            $offs = collect([
+                Vector2::ZERO,
+                new Vector2($r * 1.732, 0.0), new Vector2(-$r * 1.732, 0.0),
+                new Vector2($r * 0.866, -$r * 1.5), new Vector2(-$r * 0.866, -$r * 1.5),
+                new Vector2($r * 0.866, $r * 1.5), new Vector2(-$r * 0.866, $r * 1.5),
+            ]);
+            /** @var GDArray<Color> $cols */
+            $cols = collect([
+                new Color('#F7D46B'), new Color('#7DC4E8'), new Color('#F5A3B7'),
+                new Color('#8FD18E'), new Color('#C3A6E8'), new Color('#F5A875'), new Color('#6EC9BD'),
+            ]);
+            for ($i = 0; $i < $offs->size(); $i++) {
+                $pts = self::_make_hex_pts($mid + $offs[$i], $r - 0.6);
+                $c->draw_colored_polygon($pts, $cols[$i]);
+                /** @var PackedVector2Array $out */
+                $out = $pts->duplicate();
+                $out->append($pts[0]);
+                $c->draw_polyline($out, new Color('#7A5D4D'), 1.3, true);
+            }
+            // 3 straight axis guide lines across center
+            /** @var Color $line_col */
+            $line_col = new Color(1.0, 1.0, 1.0, 0.88);
+            $c->draw_line($mid - new Vector2(26, 0), $mid + new Vector2(26, 0), $line_col, 2.2, true);
+            $c->draw_line($mid - new Vector2(13, 22), $mid + new Vector2(13, 22), $line_col, 2.2, true);
+            $c->draw_line($mid - new Vector2(-13, 22), $mid + new Vector2(-13, 22), $line_col, 2.2, true);
+            if ($this->tex_mole_happy !== null) {
+                $c->draw_texture_rect($this->tex_mole_happy, new Rect2($mid - new Vector2(10, 10), new Vector2(20, 20)), false);
+            }
+        } elseif ($step_id === 2) {
+            // Left: lush grass hex  ->  Right: recessed trampled grass hex
+            $r = 18.0;
+            /** @var Vector2 $c1 */
+            $c1 = new Vector2($mid->x - 19.0, $mid->y);
+            /** @var Vector2 $c2 */
+            $c2 = new Vector2($mid->x + 19.0, $mid->y);
+            $p1 = self::_make_hex_pts($c1, $r);
+            /** @var Color $col1 */
+            $col1 = new Color('#8FD18E');
+            $c->draw_colored_polygon($p1, $col1);
+            $c->draw_polyline(new PackedVector2Array([$p1[3], $p1[4], $p1[5], $p1[0]]), $col1->lightened(0.32), 2.4, true);
+            /** @var PackedVector2Array $o1 */
+            $o1 = $p1->duplicate();
+            $o1->append($p1[0]);
+            $c->draw_polyline($o1, new Color('#7A5D4D'), 1.6, true);
+            $g1 = $col1->darkened(0.26);
+            $c->draw_line($c1 + new Vector2(-3, 5), $c1 + new Vector2(-6, -4), $g1, 2.0, true);
+            $c->draw_line($c1 + new Vector2(0, 5), $c1 + new Vector2(0, -7), $g1, 2.2, true);
+            $c->draw_line($c1 + new Vector2(3, 5), $c1 + new Vector2(6, -4), $g1, 2.0, true);
+
+            $p2 = self::_make_hex_pts($c2, $r);
+            $col2 = $col1->lerp(new Color('#C9BEB2'), 0.44)->darkened(0.14);
+            $c->draw_colored_polygon($p2, $col2);
+            $c->draw_polyline(new PackedVector2Array([$p2[3], $p2[4], $p2[5], $p2[0]]), new Color(0.18, 0.12, 0.08, 0.30), 2.8, true);
+            /** @var PackedVector2Array $o2 */
+            $o2 = $p2->duplicate();
+            $o2->append($p2[0]);
+            $c->draw_polyline($o2, new Color('#7A5D4D'), 1.6, true);
+            $g2 = $col1->lerp(new Color('#7A685A'), 0.40);
+            $c->draw_line($c2 + new Vector2(-9, 2), $c2 + new Vector2(9, 2), $g2, 2.0, true);
+            $c->draw_line($c2 + new Vector2(-7, 5), $c2 + new Vector2(7, 5), $g2, 1.8, true);
+        } else {
+            // Left: popped mole with charge ring, Right: small buried rock
+            $r = 20.0;
+            /** @var Vector2 $c1 */
+            $c1 = new Vector2($mid->x - 14.0, $mid->y);
+            $p1 = self::_make_hex_pts($c1, $r);
+            $c->draw_colored_polygon($p1, new Color('#F7D46B'));
+            /** @var PackedVector2Array $o1 */
+            $o1 = $p1->duplicate();
+            $o1->append($p1[0]);
+            $c->draw_polyline($o1, new Color('#7A5D4D'), 1.6, true);
+            $c->draw_arc($c1, 16.0, -PI * 0.5, PI * 1.1, 20, new Color(1, 1, 1, 0.9), 2.5, true);
+            if ($this->tex_mole_happy !== null) {
+                $c->draw_texture_rect($this->tex_mole_happy, new Rect2($c1 - new Vector2(13, 13), new Vector2(26, 26)), false);
+            }
+
+            /** @var Vector2 $c2 */
+            $c2 = new Vector2($mid->x + 22.0, $mid->y + 12.0);
+            /** @var PackedVector2Array $rp */
+            $rp = new PackedVector2Array([
+                $c2 + new Vector2(-10, 4), $c2 + new Vector2(-8, -5), $c2 + new Vector2(-1, -9),
+                $c2 + new Vector2(7, -6), $c2 + new Vector2(10, 2), $c2 + new Vector2(6, 7), $c2 + new Vector2(-6, 7),
+            ]);
+            $c->draw_arc($c2 + new Vector2(0, 1), 13.0, 0.0, TAU, 18, new Color(0.88, 0.28, 0.26, 0.72), 2.0, true);
+            $c->draw_colored_polygon($rp, new Color('#7A706A'));
+            /** @var PackedVector2Array $ro */
+            $ro = $rp->duplicate();
+            $ro->append($rp[0]);
+            $c->draw_polyline($ro, new Color('#4D443F'), 1.6, true);
+        }
+    }
+
+    private function _show_clear_modal(GDDictionary $summary): void
+    {
+        $heading = 'クリア！';
+        if ($this->current_mode === GameMode::FREE) {
+            $heading = sprintf('草原（%s）クリア！', self::_hex_short($this->current_hex_radius));
+        } elseif ($this->current_mode === GameMode::STAGE) {
+            $heading = sprintf('Stage %d クリア！', $this->current_stage_id);
+        } elseif ($this->current_mode === GameMode::DAILY) {
+            $heading = sprintf('デイリー (%s) クリア！', StatsManager::get_today_display());
+        }
+
+        $vbox = $this->_create_modal_shell($heading, false);
+
+        $time_lbl = new Label();
+        $time_lbl->text = StatsManager::format_time($this->elapsed_time);
+        $time_lbl->horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER;
+        $time_lbl->add_theme_font_size_override('font_size', 42);
+        $time_lbl->add_theme_color_override('font_color', self::ACCENT_TEAL);
+        $this->_apply_extrabold($time_lbl);
+        $vbox->add_child($time_lbl);
+
+        $badge_lbl = new Label();
+        $badge_lbl->horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER;
+        $badge_lbl->add_theme_font_size_override('font_size', 16);
+        $prev_best = (float) ($summary['prev_best'] ?? -1.0);
+        if ((bool) ($summary['is_new_best'] ?? false)) {
+            if ($prev_best < 0.0) {
+                $badge_lbl->text = '★ 初クリア記録！';
+            } else {
+                $badge_lbl->text = sprintf('★ 自己ベスト更新！（-%.1f秒）', absf((float) ($summary['diff'] ?? 0.0)));
+            }
+            $badge_lbl->add_theme_color_override('font_color', self::ACCENT_GREEN);
+        } else {
+            $badge_lbl->text = sprintf('自己ベストまで +%.1f秒（ベスト %s）', (float) ($summary['diff'] ?? 0.0), StatsManager::format_time($prev_best));
+            $badge_lbl->add_theme_color_override('font_color', self::TEXT_MUTED);
+        }
+        $vbox->add_child($badge_lbl);
+
+        $detail_panel = new PanelContainer();
+        $detail_panel->add_theme_stylebox_override('panel', $this->_make_pill_style(self::CARD_COLOR, 16, false));
+        $vbox->add_child($detail_panel);
+
+        $d_lbl = new Label();
+        $d_lbl->horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER;
+        $d_lbl->add_theme_font_size_override('font_size', 15);
+        $d_lbl->add_theme_color_override('font_color', self::TEXT_DARK);
+        if ($this->current_mode === GameMode::FREE) {
+            $d_lbl->text = sprintf(
+                "ミス回数: %d回   ｜   直近10戦平均: %s\n総クリア数: %d回   ｜   ノーミス連続: %d回",
+                $this->mistakes_this_game,
+                StatsManager::format_time((float) ($summary['avg_recent'] ?? -1.0)),
+                (int) ($summary['clears'] ?? 0),
+                (int) ($summary['streak'] ?? 0)
+            );
+        } elseif ($this->current_mode === GameMode::STAGE) {
+            $d_lbl->text = sprintf(
+                'ミス回数: %d回   ｜   進捗: %d / %d（★%d）',
+                $this->mistakes_this_game,
+                (int) ($summary['cleared_count'] ?? 0),
+                StatsManager::TOTAL_STAGES,
+                (int) ($summary['star_count'] ?? 0)
+            );
+        } else {
+            $d_lbl->text = sprintf(
+                "ミス回数: %d回   ｜   連続クリア: %d日\nデイリー累計: %d日クリア",
+                $this->mistakes_this_game,
+                (int) ($summary['daily_streak'] ?? 1),
+                (int) ($summary['total_daily'] ?? 0)
+            );
+        }
+        $detail_panel->add_child($d_lbl);
+
+        if ($this->current_mode === GameMode::FREE) {
+            $next_btn = new Button();
+            $next_btn->text = sprintf('もう一問あそぶ（%s）', self::_hex_short($this->current_hex_radius));
+            $next_btn->custom_minimum_size = new Vector2(0, 54);
+            $next_btn->add_theme_font_size_override('font_size', 18);
+            $this->_style_button($next_btn, self::ACCENT_TEAL, Color::WHITE, 18);
+            $next_btn->pressed->connect(function (): void {
+                $this->sfx->play('ui_click');
+                $this->_start_free_game($this->current_hex_radius);
+            });
+            $vbox->add_child($next_btn);
+        } elseif ($this->current_mode === GameMode::STAGE && $this->current_stage_id < StatsManager::TOTAL_STAGES) {
+            $next_st_btn = new Button();
+            $next_st_btn->text = sprintf('次のステージへ (Stage %d)', $this->current_stage_id + 1);
+            $next_st_btn->custom_minimum_size = new Vector2(0, 54);
+            $next_st_btn->add_theme_font_size_override('font_size', 18);
+            $this->_style_button($next_st_btn, self::ACCENT_TEAL, Color::WHITE, 18);
+            $next_st_btn->pressed->connect(function (): void {
+                $this->sfx->play('ui_click');
+                $this->_start_stage_game($this->current_stage_id + 1);
+            });
+            $vbox->add_child($next_st_btn);
+        }
+
+        if ($this->current_mode === GameMode::STAGE) {
+            $list_btn = new Button();
+            $list_btn->text = 'ステージ一覧へ';
+            $list_btn->custom_minimum_size = new Vector2(0, 46);
+            $this->_style_button($list_btn, self::CARD_COLOR, self::TEXT_DARK, 16);
+            $list_btn->pressed->connect(function (): void {
+                $this->sfx->play('ui_click');
+                $this->_open_stages_screen();
+            });
+            $vbox->add_child($list_btn);
+        }
+
+        $home_btn = new Button();
+        $home_btn->text = 'タイトルへもどる';
+        $home_btn->custom_minimum_size = new Vector2(0, 46);
+        $this->_style_button($home_btn, self::ACCENT_SOFT, self::TEXT_DARK, 16);
+        $home_btn->pressed->connect(function (): void {
+            $this->sfx->play('ui_click');
+            $this->_go_to_title();
+        });
+        $vbox->add_child($home_btn);
+    }
+
+    private function _show_stats_modal(): void
+    {
+        $vbox = $this->_create_modal_shell('マイ記録');
+
+        $summary_panel = new PanelContainer();
+        $summary_panel->add_theme_stylebox_override('panel', $this->_make_pill_style(self::ACCENT_SOFT, 16, false));
+        $vbox->add_child($summary_panel);
+
+        $sum_lbl = new Label();
+        $sum_lbl->horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER;
+        $sum_lbl->add_theme_font_size_override('font_size', 14);
+        $sum_lbl->add_theme_color_override('font_color', self::TEXT_DARK);
+        $sum_lbl->text = sprintf(
+            "ステージ: %d / %d（★%d）\nデイリー累計: %d日   ｜   連続: %d日",
+            $this->stats->get_stages_cleared_count(),
+            StatsManager::TOTAL_STAGES,
+            $this->stats->get_stages_star_count(),
+            $this->stats->get_daily_total_clears(),
+            $this->stats->get_daily_streak()
+        );
+        $summary_panel->add_child($sum_lbl);
+
+        $free_head = new Label();
+        $free_head->text = 'フリープレイ（サイズ別ベスト）';
+        $free_head->add_theme_font_size_override('font_size', 13);
+        $free_head->add_theme_color_override('font_color', self::TEXT_MUTED);
+        $vbox->add_child($free_head);
+
+        foreach (self::AVAILABLE_HEX_RADII as $rad_var) {
+            $rad = (int) $rad_var;
+            $st = $this->stats->get_hex_stats($rad);
+            $avg = $this->stats->get_hex_average_recent($rad);
+            $row_panel = new PanelContainer();
+            $row_panel->add_theme_stylebox_override('panel', $this->_make_pill_style(self::CARD_COLOR, 14, false));
+            $vbox->add_child($row_panel);
+
+            $lbl = new Label();
+            $lbl->add_theme_font_size_override('font_size', 14);
+            $lbl->add_theme_color_override('font_color', self::TEXT_DARK);
+            $lbl->text = sprintf(
+                '%s   最速: %s  /  平均: %s  /  %d勝',
+                self::_hex_short($rad),
+                StatsManager::format_time((float) ($st['best_time'] ?? -1.0)),
+                StatsManager::format_time($avg),
+                (int) ($st['clears'] ?? 0)
+            );
+            $row_panel->add_child($lbl);
+        }
+
+        $close_btn = new Button();
+        $close_btn->text = 'とじる';
+        $close_btn->custom_minimum_size = new Vector2(0, 46);
+        $this->_style_button($close_btn, self::ACCENT_TEAL, Color::WHITE, 16);
+        $close_btn->pressed->connect(function (): void {
+            $this->sfx->play('ui_click');
+            $this->_close_modals();
+        });
+        $vbox->add_child($close_btn);
+    }
+
+    private function _show_settings_modal(): void
+    {
+        $vbox = $this->_create_modal_shell('設定');
+
+        $ax_btn = new Button();
+        $ax_btn->custom_minimum_size = new Vector2(0, 50);
+        $update_ax = function () use ($ax_btn): void {
+            $ax_btn->text = sprintf('オート草ふみ（自動マーク）: %s', $this->hex_board_view->auto_x_enabled ? 'ON' : 'OFF');
+            $this->_style_button($ax_btn, $this->hex_board_view->auto_x_enabled ? self::ACCENT_GREEN : self::CARD_COLOR, $this->hex_board_view->auto_x_enabled ? Color::WHITE : self::TEXT_DARK, 16);
+        };
+        $update_ax();
+        $ax_btn->pressed->connect(function () use ($update_ax): void {
+            $this->sfx->play('ui_click');
+            $this->_on_toggle_auto_x();
+            $update_ax();
+        });
+        $vbox->add_child($ax_btn);
+
+        $sfx_btn = new Button();
+        $sfx_btn->custom_minimum_size = new Vector2(0, 50);
+        $update_sfx = function () use ($sfx_btn): void {
+            $sfx_btn->text = sprintf('効果音（SE）: %s', $this->sfx->enabled ? 'ON' : 'OFF');
+            $this->_style_button($sfx_btn, $this->sfx->enabled ? self::ACCENT_GREEN : self::CARD_COLOR, $this->sfx->enabled ? Color::WHITE : self::TEXT_DARK, 16);
+        };
+        $update_sfx();
+        $sfx_btn->pressed->connect(function () use ($update_sfx): void {
+            $this->sfx->enabled = !$this->sfx->enabled;
+            $this->stats->set_setting('sfx', $this->sfx->enabled);
+            if ($this->sfx->enabled) {
+                $this->sfx->play('ui_click');
+            }
+            $update_sfx();
+        });
+        $vbox->add_child($sfx_btn);
+
+        $hap_btn = new Button();
+        $hap_btn->custom_minimum_size = new Vector2(0, 50);
+        $update_hap = function () use ($hap_btn): void {
+            $hap_btn->text = sprintf('バイブレーション: %s', $this->hex_board_view->haptics_enabled ? 'ON' : 'OFF');
+            $this->_style_button($hap_btn, $this->hex_board_view->haptics_enabled ? self::ACCENT_GREEN : self::CARD_COLOR, $this->hex_board_view->haptics_enabled ? Color::WHITE : self::TEXT_DARK, 16);
+        };
+        $update_hap();
+        $hap_btn->pressed->connect(function () use ($update_hap): void {
+            $this->sfx->play('ui_click');
+            $this->hex_board_view->haptics_enabled = !$this->hex_board_view->haptics_enabled;
+            $this->stats->set_setting('haptics', $this->hex_board_view->haptics_enabled);
+            if ($this->hex_board_view->haptics_enabled) {
+                HapticsHelper::vibrate(28, 180);
+            }
+            $update_hap();
+        });
+        $vbox->add_child($hap_btn);
+
+        $howto_link = new Button();
+        $howto_link->text = 'あそびかたを見る';
+        $howto_link->custom_minimum_size = new Vector2(0, 46);
+        $this->_style_button($howto_link, self::ACCENT_SOFT, self::TEXT_DARK, 16);
+        $howto_link->pressed->connect(function (): void {
+            $this->sfx->play('ui_click');
+            $this->_show_howto_modal();
+        });
+        $vbox->add_child($howto_link);
+
+        $close_btn = new Button();
+        $close_btn->text = 'とじる';
+        $close_btn->custom_minimum_size = new Vector2(0, 46);
+        $this->_style_button($close_btn, self::ACCENT_TEAL, Color::WHITE, 16);
+        $close_btn->pressed->connect(function (): void {
+            $this->sfx->play('ui_click');
+            $this->_close_modals();
+        });
+        $vbox->add_child($close_btn);
+    }
+}

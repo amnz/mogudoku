@@ -1,0 +1,862 @@
+<?php
+
+class BoardView extends Control
+{
+    #[Signal]
+    public function state_changed(GDArray $region_status): void {}
+
+    #[Signal]
+    public function mistake_occurred(): void {}
+
+    #[Signal]
+    public function correct_mole_placed(int $region_id): void {}
+
+    #[Signal]
+    public function puzzle_solved(): void {}
+
+    #[Signal]
+    public function sfx_requested(string $sfx_name, float $pitch_jitter): void {}
+
+    /** @var GDArray<Color> */
+    public const array PALETTE = [
+        new Color('#F6B6C0'), // Peach Pink
+        new Color('#8ECAE6'), // Sky Blue
+        new Color('#A7D7A2'), // Sage Green
+        new Color('#F6D67E'), // Honey Yellow
+        new Color('#C6B4E5'), // Soft Lavender
+        new Color('#F8BA8B'), // Warm Apricot
+        new Color('#88D4C5'), // Mint Teal
+        new Color('#9EB4EA'), // Periwinkle
+        new Color('#EE9E9E'), // Coral Rose
+        new Color('#CBD88C'), // Moss Olive
+    ];
+
+    public const Color ERROR_COLOR = new Color('#E55353');
+    public const Color WRONG_CROSS_COLOR = new Color('#E03E3E');
+    public const float LONG_PRESS_DURATION = 0.26;
+    public const float LONG_PRESS_VISUAL_START = 0.06;
+    public const float DRAG_THRESHOLD = 12.0;
+
+    public ?Texture2D $tex_mole_happy = null;
+    public ?Texture2D $tex_mole_panic = null;
+    public ?Texture2D $tex_dirt_mound = null;
+
+    public int $board_size = 8;
+    public GDArray|array $regions = [];
+    public GDDictionary|array $solution_set = [];
+    public GDArray|array $states = [];
+    public GDArray|array $conflicts = [];
+    public GDArray|array $cell_scales = [];
+    public GDArray|array $cell_bounce_v = [];
+    public GDArray|array $undo_stack = [];
+
+    public bool $auto_x_enabled = false;
+    public bool $haptics_enabled = true;
+    public bool $is_solved = false;
+    public bool $is_input_locked = false;
+
+    public bool $pointer_down = false;
+    public Vector2 $pointer_start_pos = Vector2::ZERO;
+    public Vector2i $active_cell = new Vector2i(-1, -1);
+    public float $press_elapsed = 0.0;
+    public bool $is_dragging = false;
+    public int $drag_target_state = CellState::CROSS;
+    public bool $long_press_triggered = false;
+    public GDArray|array $current_stroke_undo = [];
+    public GDDictionary|array $stroke_visited = [];
+
+    public Vector2i $wrong_flash_cell = new Vector2i(-1, -1);
+    public float $wrong_flash_timer = 0.0;
+    public GDArray|array $particles = [];
+    public GDArray|array $ripples = [];
+    public float $board_flash_alpha = 0.0;
+    public float $pulse_time = 0.0;
+    public float $win_wave_time = -1.0;
+
+    public function _ready(): void
+    {
+        $this->tex_mole_happy = load('res://assets/mole_happy.png');
+        $this->tex_mole_panic = load('res://assets/mole_panic.png');
+        $this->tex_dirt_mound = load('res://assets/dirt_mound.png');
+        $this->mouse_filter = Control::MOUSE_FILTER_STOP;
+    }
+
+    public function setup_board(GDDictionary $puzzle): void
+    {
+        $this->board_size = (int) $puzzle['size'];
+        $this->regions = $puzzle['regions'];
+        $this->solution_set->clear();
+        /** @var GDArray $sol_list */
+        $sol_list = $puzzle['solution'] ?? collect();
+        foreach ($sol_list as $pos_var) {
+            /** @var Vector2i $pos */
+            $pos = $pos_var;
+            $this->solution_set[$pos] = true;
+        }
+
+        $this->states = collect();
+        $this->conflicts = collect();
+        $this->cell_scales = collect();
+        $this->cell_bounce_v = collect();
+        for ($r = 0; $r < $this->board_size; $r++) {
+            /** @var GDArray<int> $s_row */
+            $s_row = collect();
+            /** @var GDArray<bool> $c_row */
+            $c_row = collect();
+            /** @var GDArray<float> $sc_row */
+            $sc_row = collect();
+            /** @var GDArray<float> $bv_row */
+            $bv_row = collect();
+            $s_row->resize($this->board_size);
+            $c_row->resize($this->board_size);
+            $sc_row->resize($this->board_size);
+            $bv_row->resize($this->board_size);
+            $s_row->fill(CellState::EMPTY);
+            $c_row->fill(false);
+            $sc_row->fill(1.0);
+            $bv_row->fill(0.0);
+            $this->states->append($s_row);
+            $this->conflicts->append($c_row);
+            $this->cell_scales->append($sc_row);
+            $this->cell_bounce_v->append($bv_row);
+        }
+
+        $this->undo_stack->clear();
+        $this->particles->clear();
+        $this->ripples->clear();
+        $this->board_flash_alpha = 0.0;
+        $this->wrong_flash_cell = new Vector2i(-1, -1);
+        $this->wrong_flash_timer = 0.0;
+        $this->is_solved = false;
+        $this->is_input_locked = false;
+        $this->pointer_down = false;
+        $this->win_wave_time = -1.0;
+        $this->_emit_region_status();
+        $this->queue_redraw();
+    }
+
+    public function _process(float $delta): void
+    {
+        if ($this->regions->is_empty()) {
+            return;
+        }
+
+        $needs_redraw = false;
+        $this->pulse_time += $delta;
+
+        if ($this->wrong_flash_timer > 0.0) {
+            $this->wrong_flash_timer -= $delta;
+            if ($this->wrong_flash_timer <= 0.0) {
+                $this->wrong_flash_cell = new Vector2i(-1, -1);
+            }
+            $needs_redraw = true;
+        }
+
+        if ($this->pointer_down && !$this->is_dragging && !$this->long_press_triggered && !$this->is_solved && !$this->is_input_locked) {
+            if ($this->active_cell->x >= 0 && (int) $this->states[$this->active_cell->x][$this->active_cell->y] !== CellState::WRONG_CROSS) {
+                $this->press_elapsed += $delta;
+                if ($this->press_elapsed >= self::LONG_PRESS_VISUAL_START) {
+                    $needs_redraw = true;
+                }
+                if ($this->press_elapsed >= self::LONG_PRESS_DURATION) {
+                    $this->long_press_triggered = true;
+                    $this->_trigger_long_press($this->active_cell);
+                    $needs_redraw = true;
+                }
+            }
+        }
+
+        for ($r = 0; $r < $this->board_size; $r++) {
+            for ($c = 0; $c < $this->board_size; $c++) {
+                $sc = (float) $this->cell_scales[$r][$c];
+                $vel = (float) $this->cell_bounce_v[$r][$c];
+                if (absf($sc - 1.0) > 0.002 || absf($vel) > 0.002) {
+                    $force = (1.0 - $sc) * 260.0;
+                    $vel = ($vel + $force * $delta) * exp(-14.0 * $delta);
+                    $sc += $vel * $delta;
+                    $this->cell_scales[$r][$c] = $sc;
+                    $this->cell_bounce_v[$r][$c] = $vel;
+                    $needs_redraw = true;
+                } else {
+                    $this->cell_scales[$r][$c] = 1.0;
+                    $this->cell_bounce_v[$r][$c] = 0.0;
+                }
+            }
+        }
+
+        if (!$this->particles->is_empty()) {
+            $needs_redraw = true;
+            for ($i = $this->particles->size() - 1; $i >= 0; $i--) {
+                /** @var GDDictionary<string, mixed> $p */
+                $p = $this->particles[$i];
+                $p['life'] = (float) $p['life'] - $delta;
+                if ((float) $p['life'] <= 0.0) {
+                    $this->particles->remove_at($i);
+                    continue;
+                }
+                /** @var Vector2 $vel_v */
+                $vel_v = $p['vel'];
+                $vel_v->y += (float) $p['gravity'] * $delta;
+                $p['vel'] = $vel_v;
+                /** @var Vector2 $p_pos */
+                $p_pos = $p['pos'];
+                $p['pos'] = $p_pos + $vel_v * $delta;
+                $p['rot'] = (float) $p['rot'] + (float) $p['rot_speed'] * $delta;
+            }
+        }
+
+        if (!$this->ripples->is_empty()) {
+            $needs_redraw = true;
+            for ($i = $this->ripples->size() - 1; $i >= 0; $i--) {
+                /** @var GDDictionary<string, mixed> $rp */
+                $rp = $this->ripples[$i];
+                $rp['t'] = (float) $rp['t'] + $delta;
+                if ((float) $rp['t'] >= (float) $rp['dur']) {
+                    $this->ripples->remove_at($i);
+                }
+            }
+        }
+
+        if ($this->board_flash_alpha > 0.0) {
+            $this->board_flash_alpha = maxf(0.0, $this->board_flash_alpha - $delta * 2.2);
+            $needs_redraw = true;
+        }
+
+        if ($this->win_wave_time >= 0.0) {
+            $this->win_wave_time += $delta;
+            $needs_redraw = true;
+        }
+
+        if ($this->_has_any_conflict()) {
+            $needs_redraw = true;
+        }
+
+        if ($needs_redraw) {
+            $this->queue_redraw();
+        }
+    }
+
+    public function _gui_input(InputEvent $event): void
+    {
+        if ($this->is_solved || $this->is_input_locked || $this->regions->is_empty()) {
+            return;
+        }
+
+        if ($event instanceof InputEventMouseButton) {
+            /** @var InputEventMouseButton $mb */
+            $mb = $event;
+            if ($mb->button_index === MOUSE_BUTTON_LEFT) {
+                if ($mb->pressed) {
+                    $cell = $this->_pos_to_cell($mb->position);
+                    if ($cell->x < 0) {
+                        return;
+                    }
+                    $this->pointer_down = true;
+                    $this->pointer_start_pos = $mb->position;
+                    $this->active_cell = $cell;
+                    $this->press_elapsed = 0.0;
+                    $this->is_dragging = false;
+                    $this->long_press_triggered = false;
+                    $this->current_stroke_undo = collect();
+                    $this->stroke_visited = dict();
+                    $this->accept_event();
+                } else {
+                    if ($this->pointer_down) {
+                        if (!$this->is_dragging && !$this->long_press_triggered) {
+                            $this->_trigger_tap($this->active_cell);
+                        } elseif ($this->is_dragging && !$this->current_stroke_undo->is_empty()) {
+                            $this->undo_stack->append($this->current_stroke_undo);
+                        }
+                        $this->pointer_down = false;
+                        $this->is_dragging = false;
+                        $this->active_cell = new Vector2i(-1, -1);
+                        $this->queue_redraw();
+                        $this->accept_event();
+                    }
+                }
+            }
+        } elseif ($event instanceof InputEventMouseMotion && $this->pointer_down && !$this->long_press_triggered) {
+            /** @var InputEventMouseMotion $mm */
+            $mm = $event;
+            $dist = $mm->position->distance_to($this->pointer_start_pos);
+            if (!$this->is_dragging && $dist >= self::DRAG_THRESHOLD) {
+                $this->is_dragging = true;
+                $start_state = (int) $this->states[$this->active_cell->x][$this->active_cell->y];
+                if ($start_state === CellState::CROSS) {
+                    $this->drag_target_state = CellState::EMPTY;
+                } else {
+                    $this->drag_target_state = CellState::CROSS;
+                }
+                $this->_apply_drag_to_cell($this->active_cell);
+            }
+
+            if ($this->is_dragging) {
+                $cell = $this->_pos_to_cell($mm->position);
+                if ($cell->x >= 0) {
+                    $this->_apply_drag_to_cell($cell);
+                }
+            }
+            $this->accept_event();
+        }
+    }
+
+    private function _trigger_tap(Vector2i $cell): void
+    {
+        $cur = (int) $this->states[$cell->x][$cell->y];
+        if ($cur === CellState::MOLE || $cur === CellState::WRONG_CROSS) {
+            $this->cell_bounce_v[$cell->x][$cell->y] = 5.0;
+            $this->sfx_requested->emit('ui_click', 0.05);
+            $this->queue_redraw();
+            return;
+        }
+        $next_state = ($cur === CellState::EMPTY) ? CellState::CROSS : CellState::EMPTY;
+        $this->undo_stack->append(collect([dict(['pos' => $cell, 'prev' => $cur])]));
+        $this->states[$cell->x][$cell->y] = $next_state;
+        $this->cell_scales[$cell->x][$cell->y] = ($next_state === CellState::CROSS) ? 0.45 : 1.0;
+        $this->cell_bounce_v[$cell->x][$cell->y] = ($next_state === CellState::CROSS) ? 8.0 : 0.0;
+        $this->sfx_requested->emit(($next_state === CellState::CROSS) ? 'tap_cross' : 'erase_cross', 0.06);
+        $this->queue_redraw();
+    }
+
+    private function _apply_drag_to_cell(Vector2i $cell): void
+    {
+        if ($this->stroke_visited->has($cell)) {
+            return;
+        }
+        $this->stroke_visited[$cell] = true;
+        $cur = (int) $this->states[$cell->x][$cell->y];
+        if ($cur === CellState::MOLE || $cur === CellState::WRONG_CROSS) {
+            return;
+        }
+        if ($cur !== $this->drag_target_state) {
+            $this->current_stroke_undo->append(dict(['pos' => $cell, 'prev' => $cur]));
+            $this->states[$cell->x][$cell->y] = $this->drag_target_state;
+            if ($this->drag_target_state === CellState::CROSS) {
+                $this->cell_scales[$cell->x][$cell->y] = 0.45;
+                $this->cell_bounce_v[$cell->x][$cell->y] = 7.5;
+                $this->sfx_requested->emit('tap_cross', 0.08);
+            } else {
+                $this->sfx_requested->emit('erase_cross', 0.08);
+            }
+            $this->queue_redraw();
+        }
+    }
+
+    private function _trigger_long_press(Vector2i $cell): void
+    {
+        $cur = (int) $this->states[$cell->x][$cell->y];
+        if ($cur === CellState::WRONG_CROSS) {
+            return;
+        }
+
+        /** @var GDArray $changes */
+        $changes = collect();
+
+        if ($cur === CellState::MOLE) {
+            $changes->append(dict(['pos' => $cell, 'prev' => $cur]));
+            $this->states[$cell->x][$cell->y] = CellState::EMPTY;
+            $this->_spawn_dirt_burst($cell, 7);
+            $this->_vibrate(14);
+            $this->sfx_requested->emit('mole_hide', 0.05);
+        } else {
+            if (!$this->solution_set->is_empty() && !$this->solution_set->has($cell)) {
+                $this->wrong_flash_cell = $cell;
+                $this->wrong_flash_timer = 0.42;
+                $this->states[$cell->x][$cell->y] = CellState::WRONG_CROSS;
+                $this->cell_scales[$cell->x][$cell->y] = 0.45;
+                $this->cell_bounce_v[$cell->x][$cell->y] = 9.0;
+                $this->mistake_occurred->emit();
+                $this->_vibrate(50);
+                $this->sfx_requested->emit('error', 0.0);
+                $this->_emit_region_status();
+                $this->queue_redraw();
+                return;
+            }
+
+            $changes->append(dict(['pos' => $cell, 'prev' => $cur]));
+            $this->states[$cell->x][$cell->y] = CellState::MOLE;
+            $this->cell_scales[$cell->x][$cell->y] = 0.22;
+            $this->cell_bounce_v[$cell->x][$cell->y] = 16.5;
+            $this->_spawn_dirt_burst($cell, 12);
+            $this->_vibrate(28);
+
+            if ($this->auto_x_enabled) {
+                $r = (int) $cell->x;
+                $c = (int) $cell->y;
+                $rid = (int) $this->regions[$r][$c];
+                for ($rr = 0; $rr < $this->board_size; $rr++) {
+                    for ($cc = 0; $cc < $this->board_size; $cc++) {
+                        if ($rr === $r && $cc === $c) {
+                            continue;
+                        }
+                        if ((int) $this->states[$rr][$cc] !== CellState::EMPTY) {
+                            continue;
+                        }
+                        $same_line = ($rr === $r || $cc === $c);
+                        $same_reg = ((int) $this->regions[$rr][$cc] === $rid);
+                        $is_adj = (absi($rr - $r) <= 1 && absi($cc - $c) <= 1);
+                        if ($same_line || $same_reg || $is_adj) {
+                            $changes->append(dict(['pos' => new Vector2i($rr, $cc), 'prev' => CellState::EMPTY]));
+                            $this->states[$rr][$cc] = CellState::CROSS;
+                            $this->cell_scales[$rr][$cc] = 0.5;
+                            $this->cell_bounce_v[$rr][$cc] = 6.0;
+                        }
+                    }
+                }
+            }
+        }
+
+        $this->undo_stack->append($changes);
+        $had_new_conflict = $this->_update_conflicts();
+        if ((int) $this->states[$cell->x][$cell->y] === CellState::MOLE) {
+            if ($had_new_conflict) {
+                $this->mistake_occurred->emit();
+                $this->_vibrate(45);
+                $this->sfx_requested->emit('error', 0.0);
+            } else {
+                $this->sfx_requested->emit('mole_pop', 0.05);
+                $this->_spawn_correct_ripple($cell, (int) $this->regions[$cell->x][$cell->y]);
+                $this->board_flash_alpha = 0.22;
+                $this->correct_mole_placed->emit((int) $this->regions[$cell->x][$cell->y]);
+            }
+        }
+        $this->_emit_region_status();
+        $this->_check_win();
+        $this->queue_redraw();
+    }
+
+    public function undo(): bool
+    {
+        if ($this->undo_stack->is_empty() || $this->is_solved) {
+            return false;
+        }
+        /** @var GDArray $changes */
+        $changes = $this->undo_stack->pop_back();
+        for ($i = $changes->size() - 1; $i >= 0; $i--) {
+            /** @var GDDictionary<string, mixed> $item */
+            $item = $changes[$i];
+            /** @var Vector2i $pos */
+            $pos = $item['pos'];
+            if ((int) $this->states[$pos->x][$pos->y] === CellState::WRONG_CROSS) {
+                continue;
+            }
+            $this->states[$pos->x][$pos->y] = (int) $item['prev'];
+            $this->cell_scales[$pos->x][$pos->y] = 0.8;
+            $this->cell_bounce_v[$pos->x][$pos->y] = 5.0;
+        }
+        $this->sfx_requested->emit('undo', 0.04);
+        $this->_update_conflicts();
+        $this->_emit_region_status();
+        $this->queue_redraw();
+        return true;
+    }
+
+    public function clear_normal_crosses(): bool
+    {
+        if ($this->is_solved || $this->regions->is_empty()) {
+            return false;
+        }
+        /** @var GDArray $changes */
+        $changes = collect();
+        for ($r = 0; $r < $this->board_size; $r++) {
+            for ($c = 0; $c < $this->board_size; $c++) {
+                if ((int) $this->states[$r][$c] === CellState::CROSS) {
+                    $changes->append(dict(['pos' => new Vector2i($r, $c), 'prev' => CellState::CROSS]));
+                    $this->states[$r][$c] = CellState::EMPTY;
+                }
+            }
+        }
+        if ($changes->is_empty()) {
+            return false;
+        }
+        $this->undo_stack->append($changes);
+        $this->sfx_requested->emit('erase_cross', 0.04);
+        $this->_emit_region_status();
+        $this->queue_redraw();
+        return true;
+    }
+
+    public function can_undo(): bool
+    {
+        return !$this->undo_stack->is_empty() && !$this->is_solved;
+    }
+
+    private function _spawn_correct_ripple(Vector2i $cell, int $rid): void
+    {
+        $rect = $this->_get_cell_rect((int) $cell->x, (int) $cell->y);
+        $this->ripples->append(dict([
+            'center' => $rect->get_center(),
+            'color' => self::PALETTE[$rid % self::PALETTE->size()],
+            't' => 0.0,
+            'dur' => 0.55,
+        ]));
+    }
+
+    private function _update_conflicts(): bool
+    {
+        /** @var GDArray<Vector2i> $moles */
+        $moles = collect();
+        for ($r = 0; $r < $this->board_size; $r++) {
+            for ($c = 0; $c < $this->board_size; $c++) {
+                $this->conflicts[$r][$c] = false;
+                if ((int) $this->states[$r][$c] === CellState::MOLE) {
+                    $moles->append(new Vector2i($r, $c));
+                }
+            }
+        }
+
+        $any_conflict = false;
+        for ($i = 0; $i < $moles->size(); $i++) {
+            for ($j = $i + 1; $j < $moles->size(); $j++) {
+                /** @var Vector2i $a */
+                $a = $moles[$i];
+                /** @var Vector2i $b */
+                $b = $moles[$j];
+                $same_row = ($a->x === $b->x);
+                $same_col = ($a->y === $b->y);
+                $same_reg = ((int) $this->regions[$a->x][$a->y] === (int) $this->regions[$b->x][$b->y]);
+                $adj = (absi((int) $a->x - (int) $b->x) <= 1 && absi((int) $a->y - (int) $b->y) <= 1);
+                if ($same_row || $same_col || $same_reg || $adj) {
+                    $this->conflicts[$a->x][$a->y] = true;
+                    $this->conflicts[$b->x][$b->y] = true;
+                    $any_conflict = true;
+                }
+            }
+        }
+        return $any_conflict;
+    }
+
+    private function _has_any_conflict(): bool
+    {
+        for ($r = 0; $r < $this->board_size; $r++) {
+            for ($c = 0; $c < $this->board_size; $c++) {
+                if ((bool) $this->conflicts[$r][$c]) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private function _emit_region_status(): void
+    {
+        /** @var GDArray $status */
+        $status = collect();
+        $status->resize($this->board_size);
+        $status->fill(0);
+        for ($r = 0; $r < $this->board_size; $r++) {
+            for ($c = 0; $c < $this->board_size; $c++) {
+                if ((int) $this->states[$r][$c] === CellState::MOLE) {
+                    $rid = (int) $this->regions[$r][$c];
+                    if ((bool) $this->conflicts[$r][$c]) {
+                        $status[$rid] = 2;
+                    } elseif ((int) $status[$rid] !== 2) {
+                        $status[$rid] = 1;
+                    }
+                }
+            }
+        }
+        $this->state_changed->emit($status);
+    }
+
+    private function _check_win(): void
+    {
+        if ($this->_has_any_conflict()) {
+            return;
+        }
+        $mole_count = 0;
+        for ($r = 0; $r < $this->board_size; $r++) {
+            for ($c = 0; $c < $this->board_size; $c++) {
+                if ((int) $this->states[$r][$c] === CellState::MOLE) {
+                    $mole_count += 1;
+                }
+            }
+        }
+        if ($mole_count === $this->board_size) {
+            $this->is_solved = true;
+            $this->win_wave_time = 0.0;
+            $this->_spawn_confetti();
+            $this->_vibrate(60);
+            $this->sfx_requested->emit('clear', 0.0);
+            $this->puzzle_solved->emit();
+        }
+    }
+
+    private function _vibrate(int $ms): void
+    {
+        if ($this->haptics_enabled) {
+            Input::vibrate_handheld($ms);
+        }
+    }
+
+    private function _get_cell_rect(int $r, int $c): Rect2
+    {
+        $side = minf($this->size->x, $this->size->y);
+        $cell_sz = $side / (float) $this->board_size;
+        /** @var Vector2 $offset */
+        $offset = new Vector2(($this->size->x - $side) * 0.5, ($this->size->y - $side) * 0.5);
+        return new Rect2($offset + new Vector2((float) $c * $cell_sz, (float) $r * $cell_sz), new Vector2($cell_sz, $cell_sz));
+    }
+
+    private function _pos_to_cell(Vector2 $pos): Vector2i
+    {
+        $side = minf($this->size->x, $this->size->y);
+        /** @var Vector2 $offset */
+        $offset = new Vector2(($this->size->x - $side) * 0.5, ($this->size->y - $side) * 0.5);
+        /** @var Vector2 $local */
+        $local = $pos - $offset;
+        if ($local->x < 0 || $local->y < 0 || $local->x >= $side || $local->y >= $side) {
+            return new Vector2i(-1, -1);
+        }
+        $cell_sz = $side / (float) $this->board_size;
+        $c = (int) ($local->x / $cell_sz);
+        $r = (int) ($local->y / $cell_sz);
+        return new Vector2i(clampi($r, 0, $this->board_size - 1), clampi($c, 0, $this->board_size - 1));
+    }
+
+    private function _spawn_dirt_burst(Vector2i $cell, int $cnt): void
+    {
+        $rect = $this->_get_cell_rect((int) $cell->x, (int) $cell->y);
+        /** @var Vector2 $center */
+        $center = $rect->get_center() + new Vector2(0, $rect->size->y * 0.12);
+        $rng = new RandomNumberGenerator();
+        $rng->randomize();
+        /** @var GDArray<Color> $dirt_cols */
+        $dirt_cols = collect([new Color('#80583C'), new Color('#9E7250'), new Color('#BC906C'), new Color('#5A4236')]);
+        for ($_i = 0; $_i < $cnt; $_i++) {
+            $angle = $rng->randf_range(-PI * 0.92, -PI * 0.08);
+            $spd = $rng->randf_range(75.0, 190.0);
+            $this->particles->append(dict([
+                'type' => 'dirt',
+                'pos' => $center + new Vector2($rng->randf_range(-10.0, 10.0), $rng->randf_range(-4.0, 6.0)),
+                'vel' => new Vector2(cos($angle) * $spd, sin($angle) * $spd),
+                'gravity' => 520.0,
+                'size' => $rng->randf_range(3.5, 7.0),
+                'color' => $dirt_cols[$rng->randi() % $dirt_cols->size()],
+                'life' => $rng->randf_range(0.28, 0.48),
+                'max_life' => 0.48,
+                'rot' => 0.0,
+                'rot_speed' => 0.0,
+            ]));
+        }
+    }
+
+    private function _spawn_confetti(): void
+    {
+        $rng = new RandomNumberGenerator();
+        $rng->randomize();
+        for ($_i = 0; $_i < 42; $_i++) {
+            $this->particles->append(dict([
+                'type' => 'confetti',
+                'pos' => new Vector2($rng->randf_range(20.0, $this->size->x - 20.0), $rng->randf_range(-30.0, $this->size->y * 0.25)),
+                'vel' => new Vector2($rng->randf_range(-70.0, 70.0), $rng->randf_range(-120.0, -30.0)),
+                'gravity' => 260.0,
+                'size' => $rng->randf_range(6.0, 10.0),
+                'color' => self::PALETTE[$rng->randi() % self::PALETTE->size()],
+                'life' => $rng->randf_range(1.2, 2.2),
+                'max_life' => 2.2,
+                'rot' => $rng->randf_range(0.0, TAU),
+                'rot_speed' => $rng->randf_range(-8.0, 8.0),
+            ]));
+        }
+    }
+
+    public function _draw(): void
+    {
+        if ($this->regions->is_empty()) {
+            return;
+        }
+
+        $side = minf($this->size->x, $this->size->y);
+        $cell_sz = $side / (float) $this->board_size;
+
+        // 1. Clean rounded tiles without black borders
+        for ($r = 0; $r < $this->board_size; $r++) {
+            for ($c = 0; $c < $this->board_size; $c++) {
+                $rid = (int) $this->regions[$r][$c];
+                /** @var Color $base_col */
+                $base_col = self::PALETTE[$rid % self::PALETTE->size()];
+                $rect = $this->_get_cell_rect($r, $c);
+                $inner = $rect->grow(-2.2);
+
+                $shadow_col = $base_col->darkened(0.14);
+                $sb = new StyleBoxFlat();
+                $sb->bg_color = $base_col;
+                $sb->set_corner_radius_all(8);
+                $sb->border_width_bottom = 3;
+                $sb->border_color = $shadow_col;
+                $this->draw_style_box($sb, $inner);
+
+                if ((bool) $this->conflicts[$r][$c]) {
+                    $alpha = 0.25 + 0.22 * sin($this->pulse_time * 7.0);
+                    $err_sb = new StyleBoxFlat();
+                    $err_sb->bg_color = new Color(self::ERROR_COLOR->r, self::ERROR_COLOR->g, self::ERROR_COLOR->b, $alpha * 0.6);
+                    $err_sb->border_color = new Color(self::ERROR_COLOR->r, self::ERROR_COLOR->g, self::ERROR_COLOR->b, 0.9);
+                    $err_sb->set_border_width_all(3);
+                    $err_sb->set_corner_radius_all(8);
+                    $this->draw_style_box($err_sb, $inner);
+                }
+            }
+        }
+
+        // 2. Draw cell contents
+        for ($r = 0; $r < $this->board_size; $r++) {
+            for ($c = 0; $c < $this->board_size; $c++) {
+                $rect = $this->_get_cell_rect($r, $c);
+                $center = $rect->get_center();
+                $st = (int) $this->states[$r][$c];
+                $sc = (float) $this->cell_scales[$r][$c];
+
+                $is_charging = (
+                    $this->pointer_down && !$this->is_dragging && !$this->long_press_triggered
+                    && $this->active_cell === new Vector2i($r, $c) && $this->press_elapsed >= self::LONG_PRESS_VISUAL_START
+                    && $st !== CellState::WRONG_CROSS
+                );
+                /** @var Vector2 $shake_offset */
+                $shake_offset = Vector2::ZERO;
+                $progress = 0.0;
+                if ($is_charging) {
+                    $progress = clampf(
+                        ($this->press_elapsed - self::LONG_PRESS_VISUAL_START) / (self::LONG_PRESS_DURATION - self::LONG_PRESS_VISUAL_START),
+                        0.0,
+                        1.0
+                    );
+                    $shake_amp = 2.0 + $progress * 3.5;
+                    $shake_offset = new Vector2(sin($this->pulse_time * 55.0) * $shake_amp, cos($this->pulse_time * 47.0) * $shake_amp * 0.5);
+                }
+
+                if ($this->wrong_flash_cell === new Vector2i($r, $c) && $this->wrong_flash_timer > 0.0) {
+                    /** @var Vector2 $w_shake */
+                    $w_shake = new Vector2(sin($this->pulse_time * 65.0) * 5.0, 0.0);
+                    $w_sz = $cell_sz * 0.85;
+                    /** @var Rect2 $dst */
+                    $dst = new Rect2($center + $w_shake - new Vector2($w_sz * 0.5, $w_sz * 0.5), new Vector2($w_sz, $w_sz));
+                    $this->draw_texture_rect($this->tex_mole_panic, $dst, false);
+                } elseif ($st === CellState::WRONG_CROSS) {
+                    $this->_draw_cozy_cross($center, $cell_sz * 0.25 * $sc, true);
+                } elseif ($st === CellState::CROSS && !$is_charging) {
+                    $this->_draw_cozy_cross($center, $cell_sz * 0.25 * $sc, false);
+                } elseif ($st === CellState::MOLE) {
+                    /** @var Texture2D $tex */
+                    $tex = (bool) $this->conflicts[$r][$c] ? $this->tex_mole_panic : $this->tex_mole_happy;
+                    $jump_y = 0.0;
+                    if ($this->win_wave_time >= 0.0) {
+                        $wave_phase = $this->win_wave_time * 7.5 - (float) $c * 0.45 - (float) $r * 0.2;
+                        if ($wave_phase > 0.0 && $wave_phase < PI) {
+                            $jump_y = -sin($wave_phase) * $cell_sz * 0.28;
+                        }
+                    }
+                    $draw_sz = $cell_sz * 0.88 * $sc;
+                    if ($is_charging) {
+                        $draw_sz *= (1.0 - $progress * 0.18);
+                    }
+                    /** @var Rect2 $dst */
+                    $dst = new Rect2($center + $shake_offset + new Vector2(-$draw_sz * 0.5, -$draw_sz * 0.5 + $jump_y), new Vector2($draw_sz, $draw_sz));
+                    $this->draw_texture_rect($tex, $dst, false);
+                } elseif ($is_charging && $this->tex_dirt_mound !== null) {
+                    $mound_sz = $cell_sz * (0.45 + 0.42 * $progress);
+                    /** @var Rect2 $dst */
+                    $dst = new Rect2($center + $shake_offset - new Vector2($mound_sz * 0.5, $mound_sz * 0.45), new Vector2($mound_sz, $mound_sz));
+                    $this->draw_texture_rect($this->tex_dirt_mound, $dst, false);
+                }
+
+                if ($is_charging) {
+                    $ring_r = $cell_sz * 0.40;
+                    $this->draw_arc($center, $ring_r, -PI * 0.5, -PI * 0.5 + TAU * $progress, 24, new Color(1, 1, 1, 0.92), 4.0, true);
+                }
+            }
+        }
+
+        // 3. Draw particles
+        foreach ($this->particles as $p_var) {
+            /** @var GDDictionary<string, mixed> $p */
+            $p = $p_var;
+            $alpha = clampf((float) $p['life'] / (float) $p['max_life'], 0.0, 1.0);
+            /** @var Color $col */
+            $col = $p['color'];
+            $col->a = $alpha;
+            if ((string) $p['type'] === 'dirt') {
+                $this->draw_circle($p['pos'], (float) $p['size'], $col);
+            } else {
+                $sz = (float) $p['size'];
+                /** @var Vector2 $pos */
+                $pos = $p['pos'];
+                $this->draw_set_transform($pos, (float) $p['rot'], Vector2::ONE);
+                $this->draw_rect(new Rect2(-$sz * 0.5, -$sz * 0.3, $sz, $sz * 0.6), $col);
+                $this->draw_set_transform(Vector2::ZERO, 0.0, Vector2::ONE);
+            }
+        }
+
+        // 4. Correct mole ripple & subtle board flash (visible even when finger covers cell)
+        if ($this->board_flash_alpha > 0.0) {
+            /** @var Vector2 $off_f */
+            $off_f = new Vector2(($this->size->x - $side) * 0.5, ($this->size->y - $side) * 0.5);
+            $flash_sb = new StyleBoxFlat();
+            $flash_sb->bg_color = new Color(1.0, 1.0, 1.0, $this->board_flash_alpha);
+            $flash_sb->set_corner_radius_all(12);
+            $this->draw_style_box($flash_sb, new Rect2($off_f, new Vector2($side, $side)));
+        }
+
+        foreach ($this->ripples as $rp_var) {
+            /** @var GDDictionary<string, mixed> $rp */
+            $rp = $rp_var;
+            $prog = clampf((float) $rp['t'] / (float) $rp['dur'], 0.0, 1.0);
+            $ease_out = 1.0 - pow(1.0 - $prog, 3.0);
+            $max_r = $side * 0.65;
+            $cur_r = $cell_sz * 0.35 + $max_r * $ease_out;
+            $alpha = (1.0 - $prog) * 0.85;
+            /** @var Color $rp_col */
+            $rp_col = $rp['color'];
+            $col = $rp_col->lightened(0.25);
+            $col->a = $alpha;
+            $this->draw_arc($rp['center'], $cur_r, 0.0, TAU, 48, $col, 6.0 * (1.0 - $prog * 0.5), true);
+            /** @var Color $white_ring */
+            $white_ring = new Color(1.0, 1.0, 1.0, $alpha * 0.9);
+            $this->draw_arc($rp['center'], $cur_r * 0.85, 0.0, TAU, 48, $white_ring, 3.0, true);
+        }
+    }
+
+    private function _draw_cozy_cross(Vector2 $center, float $half_len, bool $is_wrong): void
+    {
+        $w = maxf(4.0, $half_len * 0.42);
+        /** @var Vector2 $d1 */
+        $d1 = new Vector2(-$half_len, -$half_len);
+        /** @var Vector2 $d2 */
+        $d2 = new Vector2($half_len, $half_len);
+        /** @var Vector2 $d3 */
+        $d3 = new Vector2($half_len, -$half_len);
+        /** @var Vector2 $d4 */
+        $d4 = new Vector2(-$half_len, $half_len);
+
+        if ($is_wrong) {
+            $halo_w = $w + 4.5;
+            /** @var Color $halo_col */
+            $halo_col = new Color(1.0, 1.0, 1.0, 0.92);
+            $this->draw_line($center + $d1, $center + $d2, $halo_col, $halo_w, true);
+            $this->draw_line($center + $d3, $center + $d4, $halo_col, $halo_w, true);
+            foreach ([$d1, $d2, $d3, $d4] as $pt) {
+                $this->draw_circle($center + $pt, $halo_w * 0.5, $halo_col);
+            }
+
+            $this->draw_line($center + $d1, $center + $d2, self::WRONG_CROSS_COLOR, $w, true);
+            $this->draw_line($center + $d3, $center + $d4, self::WRONG_CROSS_COLOR, $w, true);
+            foreach ([$d1, $d2, $d3, $d4] as $pt) {
+                $this->draw_circle($center + $pt, $w * 0.5, self::WRONG_CROSS_COLOR);
+            }
+        } else {
+            /** @var Color $shadow_col */
+            $shadow_col = new Color(0.25, 0.18, 0.14, 0.18);
+            /** @var Color $white_col */
+            $white_col = new Color(1.0, 1.0, 1.0, 0.94);
+            /** @var Vector2 $sh */
+            $sh = new Vector2(0, 2.0);
+            $this->draw_line($center + $d1 + $sh, $center + $d2 + $sh, $shadow_col, $w, true);
+            $this->draw_line($center + $d3 + $sh, $center + $d4 + $sh, $shadow_col, $w, true);
+            $this->draw_line($center + $d1, $center + $d2, $white_col, $w, true);
+            $this->draw_line($center + $d3, $center + $d4, $white_col, $w, true);
+            foreach ([$d1, $d2, $d3, $d4] as $pt) {
+                $this->draw_circle($center + $pt, $w * 0.5, $white_col);
+            }
+        }
+    }
+}

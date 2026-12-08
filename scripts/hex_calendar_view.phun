@@ -1,0 +1,576 @@
+<?php
+
+class HexCalendarView extends Control
+{
+    #[Signal]
+    public function day_selected(int $year, int $month, int $day): void {}
+
+    #[Signal]
+    public function stamp_landed(int $year, int $month, int $day): void {}
+
+    /** @var GDArray<string> */
+    public const array WEEKDAY_LABELS = ['日', '月', '火', '水', '木', '金', '土'];
+
+    public ?Font $font_bold = null;
+    public ?Font $font_extrabold = null;
+    public ?Texture2D $tex_mole_happy = null;
+
+    public int $view_year = 2026;
+    public int $view_month = 12;
+    public int $today_year = 2026;
+    public int $today_month = 12;
+    public int $today_day = 1;
+    public int $selected_day = 1;
+
+    /** @var GDDictionary<int, GDDictionary<string, mixed>> */
+    public GDDictionary|array $day_records = [];
+    public int $pressed_day = -1;
+
+    // Stamp animation state
+    public int $stamp_target_day = -1;
+    public bool $stamp_anim_active = false;
+    public float $stamp_timer = 0.0;
+    public bool $stamp_impact_fired = false;
+    public bool $stamp_show_callout = false;
+
+    /** @var GDArray<GDDictionary<string, mixed>> */
+    public GDArray|array $particles = [];
+    public float $idle_time = 0.0;
+
+    public function _ready(): void
+    {
+        $this->mouse_filter = Control::MOUSE_FILTER_STOP;
+        if (ResourceLoader::exists('res://assets/fonts/MPLUSRounded1c-Bold.ttf')) {
+            $this->font_bold = load('res://assets/fonts/MPLUSRounded1c-Bold.ttf');
+        }
+        if (ResourceLoader::exists('res://assets/fonts/MPLUSRounded1c-ExtraBold.ttf')) {
+            $this->font_extrabold = load('res://assets/fonts/MPLUSRounded1c-ExtraBold.ttf');
+        }
+        if (ResourceLoader::exists('res://assets/mole_happy.png')) {
+            $this->tex_mole_happy = load('res://assets/mole_happy.png');
+        }
+    }
+
+    public function setup_month(int $year, int $month, ?StatsManager $stats_mgr, int $sel_day = -1): void
+    {
+        /** @var GDDictionary $t_dict */
+        $t_dict = Time::get_date_dict_from_system();
+        $this->today_year = (int) $t_dict['year'];
+        $this->today_month = (int) $t_dict['month'];
+        $this->today_day = (int) $t_dict['day'];
+
+        $this->view_year = $year;
+        $this->view_month = $month;
+        $this->day_records->clear();
+
+        $days_cnt = StatsManager::get_days_in_month($year, $month);
+        if ($stats_mgr !== null) {
+            for ($d = 1; $d <= $days_cnt; $d++) {
+                $k = StatsManager::make_date_key($year, $month, $d);
+                $rec = $stats_mgr->get_daily_record($k);
+                if (!$rec->is_empty()) {
+                    $no_mis = (bool) ($rec['no_mistake'] ?? ((int) ($rec['mistakes'] ?? 1) === 0));
+                    $this->day_records[$d] = dict([
+                        'cleared' => true,
+                        'no_mistake' => $no_mis,
+                        'time' => (float) ($rec['time'] ?? -1.0),
+                    ]);
+                }
+            }
+        }
+
+        if ($sel_day >= 1 && $sel_day <= $days_cnt) {
+            $this->selected_day = $sel_day;
+        } elseif ($year === $this->today_year && $month === $this->today_month) {
+            $this->selected_day = $this->today_day;
+        } else {
+            $this->selected_day = $days_cnt;
+        }
+
+        $this->stamp_anim_active = false;
+        $this->stamp_target_day = -1;
+        $this->stamp_show_callout = false;
+        $this->particles->clear();
+        $this->queue_redraw();
+    }
+
+    public function play_stamp_animation(int $target_day): void
+    {
+        $this->stamp_target_day = $target_day;
+        $this->selected_day = $target_day;
+        $this->stamp_anim_active = true;
+        $this->stamp_timer = 0.0;
+        $this->stamp_impact_fired = false;
+        $this->stamp_show_callout = false;
+        $this->particles->clear();
+        $this->queue_redraw();
+    }
+
+    private function _is_future_day(int $d): bool
+    {
+        if ($this->view_year > $this->today_year) {
+            return true;
+        }
+        if ($this->view_year < $this->today_year) {
+            return false;
+        }
+        if ($this->view_month > $this->today_month) {
+            return true;
+        }
+        if ($this->view_month < $this->today_month) {
+            return false;
+        }
+        return $d > $this->today_day;
+    }
+
+    private function _is_today_day(int $d): bool
+    {
+        return $this->view_year === $this->today_year && $this->view_month === $this->today_month && $d === $this->today_day;
+    }
+
+    public function _process(float $delta): void
+    {
+        if (!$this->is_visible_in_tree()) {
+            return;
+        }
+        $needs_redraw = false;
+        if ($this->stamp_anim_active) {
+            $this->stamp_timer += $delta;
+            $needs_redraw = true;
+            if (!$this->stamp_impact_fired && $this->stamp_timer >= 0.62) {
+                $this->stamp_impact_fired = true;
+                $this->stamp_show_callout = true;
+                $this->_spawn_stamp_particles($this->stamp_target_day);
+                $this->stamp_landed->emit($this->view_year, $this->view_month, $this->stamp_target_day);
+            }
+            if ($this->stamp_timer >= 2.6) {
+                $this->stamp_anim_active = false;
+            }
+        }
+
+        if (!$this->particles->is_empty()) {
+            $needs_redraw = true;
+            /** @var GDArray $alive */
+            $alive = collect();
+            foreach ($this->particles as $p_var) {
+                /** @var GDDictionary<string, mixed> $p */
+                $p = $p_var;
+                $p['life'] = (float) $p['life'] + $delta;
+                if ((float) $p['life'] < (float) $p['max_life']) {
+                    /** @var Vector2 $vel */
+                    $vel = $p['vel'];
+                    $vel->y += 280.0 * $delta;
+                    $p['vel'] = $vel;
+                    /** @var Vector2 $p_pos */
+                    $p_pos = $p['pos'];
+                    $p['pos'] = $p_pos + $vel * $delta;
+                    $alive->append($p);
+                }
+            }
+            $this->particles = $alive;
+        }
+
+        if ($this->stamp_show_callout) {
+            $this->idle_time += $delta;
+            $needs_redraw = true;
+        }
+
+        if ($needs_redraw) {
+            $this->queue_redraw();
+        }
+    }
+
+    /**
+     * @return GDDictionary<string, mixed>
+     */
+    private function _grid_metrics(): GDDictionary
+    {
+        $header_h = 30.0;
+        $start_dow = StatsManager::get_weekday($this->view_year, $this->view_month, 1);
+        $days_cnt = StatsManager::get_days_in_month($this->view_year, $this->view_month);
+        $total_slots = $start_dow + $days_cnt;
+        $num_rows = (int) ceilf((float) $total_slots / 7.0);
+        $num_rows = clampi($num_rows, 5, 6);
+
+        $pad_x = 8.0;
+        $pad_bot = 8.0;
+        $col_w = ($this->size->x - $pad_x * 2.0) / 7.0;
+        $avail_h = maxf(60.0, $this->size->y - $header_h - $pad_bot);
+        $row_h = $avail_h / (float) $num_rows;
+        $hex_r = minf($col_w * 0.49, $row_h * 0.45);
+
+        return dict([
+            'header_h' => $header_h,
+            'start_dow' => $start_dow,
+            'days_cnt' => $days_cnt,
+            'num_rows' => $num_rows,
+            'pad_x' => $pad_x,
+            'col_w' => $col_w,
+            'row_h' => $row_h,
+            'hex_r' => $hex_r,
+        ]);
+    }
+
+    private function _day_center(int $d, GDDictionary $m): Vector2
+    {
+        $slot = (int) $m['start_dow'] + ($d - 1);
+        $col = $slot % 7;
+        $row = intdiv($slot, 7);
+        $x = (float) $m['pad_x'] + ((float) $col + 0.5) * (float) $m['col_w'];
+        $y = (float) $m['header_h'] + ((float) $row + 0.5) * (float) $m['row_h'];
+        return new Vector2($x, $y);
+    }
+
+    private static function _pointy_hex(Vector2 $center, float $rad): PackedVector2Array
+    {
+        /** @var PackedVector2Array $pts */
+        $pts = new PackedVector2Array();
+        $pts->resize(6);
+        for ($i = 0; $i < 6; $i++) {
+            $a = deg_to_rad(60.0 * (float) $i - 30.0);
+            $pts[$i] = $center + new Vector2(cos($a) * $rad, sin($a) * $rad);
+        }
+        return $pts;
+    }
+
+    private function _spawn_stamp_particles(int $d): void
+    {
+        $m = $this->_grid_metrics();
+        $c = $this->_day_center($d, $m);
+        /** @var GDArray<Color> $cols */
+        $cols = collect([
+            new Color('#FFD84D'), new Color('#FF8A4C'), new Color('#62C088'),
+            new Color('#7DC4E8'), new Color('#F5A3B7'), new Color('#FFFFFF'),
+        ]);
+        for ($i = 0; $i < 24; $i++) {
+            $ang = TAU * (float) $i / 24.0 + randf_range(-0.14, 0.14);
+            $spd = randf_range(85.0, 210.0);
+            $this->particles->append(dict([
+                'pos' => $c,
+                'vel' => new Vector2(cos($ang) * $spd, sin($ang) * $spd - 65.0),
+                'col' => $cols[$i % $cols->size()],
+                'size' => randf_range(3.8, 6.8),
+                'life' => 0.0,
+                'max_life' => randf_range(0.55, 0.95),
+            ]));
+        }
+    }
+
+    private function _hit_test(Vector2 $pos): int
+    {
+        $m = $this->_grid_metrics();
+        $days_cnt = (int) $m['days_cnt'];
+        $r = (float) $m['hex_r'];
+        for ($d = 1; $d <= $days_cnt; $d++) {
+            if ($this->_is_future_day($d)) {
+                continue;
+            }
+            $c = $this->_day_center($d, $m);
+            if ($pos->distance_squared_to($c) > $r * $r * 1.15) {
+                continue;
+            }
+            $poly = self::_pointy_hex($c, $r);
+            if (Geometry2D::is_point_in_polygon($pos, $poly)) {
+                return $d;
+            }
+        }
+        return -1;
+    }
+
+    public function _gui_input(InputEvent $event): void
+    {
+        if ($event instanceof InputEventMouseButton) {
+            /** @var InputEventMouseButton $mb */
+            $mb = $event;
+            if ($mb->button_index === MOUSE_BUTTON_LEFT) {
+                if ($mb->pressed) {
+                    $hit = $this->_hit_test($mb->position);
+                    if ($hit > 0) {
+                        $this->pressed_day = $hit;
+                        $this->queue_redraw();
+                        $this->accept_event();
+                    }
+                } else {
+                    if ($this->pressed_day > 0) {
+                        $chosen = $this->pressed_day;
+                        $this->pressed_day = -1;
+                        $hit = $this->_hit_test($mb->position);
+                        if ($hit === $chosen) {
+                            $this->selected_day = $chosen;
+                            if ($chosen !== $this->stamp_target_day) {
+                                $this->stamp_show_callout = false;
+                            }
+                            $this->day_selected->emit($this->view_year, $this->view_month, $chosen);
+                        }
+                        $this->queue_redraw();
+                        $this->accept_event();
+                    }
+                }
+            }
+        }
+    }
+
+    public function _draw(): void
+    {
+        if ($this->size->x < 40.0 || $this->size->y < 40.0) {
+            return;
+        }
+
+        /** @var Font $f_bold */
+        $f_bold = ($this->font_bold !== null) ? $this->font_bold : $this->get_theme_default_font();
+        /** @var Font $f_extra */
+        $f_extra = ($this->font_extrabold !== null) ? $this->font_extrabold : $f_bold;
+        $m = $this->_grid_metrics();
+
+        // 1. Weekday headers
+        for ($col = 0; $col < 7; $col++) {
+            $lbl = (string) self::WEEKDAY_LABELS[$col];
+            /** @var Color $col_c */
+            $col_c = new Color('#9A867A');
+            if ($col === 0) {
+                $col_c = new Color('#DE6868');
+            } elseif ($col === 6) {
+                $col_c = new Color('#4C96BD');
+            }
+            $x = (float) $m['pad_x'] + ((float) $col + 0.5) * (float) $m['col_w'];
+            $sz = 14;
+            $tw = $f_extra->get_string_size($lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, $sz)->x;
+            $this->draw_string($f_extra, new Vector2($x - $tw * 0.5, 20.0), $lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, $sz, $col_c);
+        }
+
+        // 2. All calendar day hexes (skip animated target stamp until after normal layer so it swoops on top!)
+        $days_cnt = (int) $m['days_cnt'];
+        $hex_r = (float) $m['hex_r'];
+        for ($d = 1; $d <= $days_cnt; $d++) {
+            $is_anim_target = ($this->stamp_anim_active && $d === $this->stamp_target_day);
+            $c = $this->_day_center($d, $m);
+            if ($is_anim_target && $this->stamp_timer < 0.62) {
+                // Draw pre-stamp un-cleared hex underneath while the stamp is waiting / swooping down!
+                $this->_draw_day_hex($c, $hex_r, $d, false, false, false, true, $f_extra, $f_bold);
+            } elseif ($is_anim_target) {
+                continue;
+            } else {
+                /** @var GDDictionary<string, mixed> $rec */
+                $rec = $this->day_records[$d] ?? dict();
+                $is_cleared = (bool) ($rec['cleared'] ?? false);
+                $no_mis = (bool) ($rec['no_mistake'] ?? false);
+                $is_sel = ($d === $this->selected_day);
+                $is_future = $this->_is_future_day($d);
+                $this->_draw_day_hex($c, $hex_r, $d, $is_cleared, $no_mis, $is_future, $is_sel, $f_extra, $f_bold);
+            }
+        }
+
+        // 3. Animated stamp landing overlay + expanding hex shockwave
+        if ($this->stamp_anim_active && $this->stamp_target_day >= 1) {
+            $c = $this->_day_center($this->stamp_target_day, $m);
+            /** @var GDDictionary<string, mixed> $rec */
+            $rec = $this->day_records[$this->stamp_target_day] ?? dict();
+            $no_mis = (bool) ($rec['no_mistake'] ?? true);
+
+            if ($this->stamp_timer >= 0.36) {
+                $stamp_scale = 1.0;
+                $stamp_alpha = 1.0;
+                $stamp_y_off = 0.0;
+                if ($this->stamp_timer < 0.62) {
+                    // Swoop down from above & shrink from 2.35x -> 0.88x
+                    $u = ($this->stamp_timer - 0.36) / 0.26;
+                    $ease_in = $u * $u;
+                    $stamp_scale = lerpf(2.35, 0.88, $ease_in);
+                    $stamp_alpha = clampf($u * 2.4, 0.0, 1.0);
+                    $stamp_y_off = lerpf(-26.0, 0.0, $ease_in);
+                } elseif ($this->stamp_timer < 0.88) {
+                    // Elastic rebound 0.88 -> 1.12 -> 1.0
+                    $u = ($this->stamp_timer - 0.62) / 0.26;
+                    if ($u < 0.45) {
+                        $stamp_scale = lerpf(0.88, 1.12, $u / 0.45);
+                    } else {
+                        $stamp_scale = lerpf(1.12, 1.0, ($u - 0.45) / 0.55);
+                    }
+                }
+
+                // Expanding shockwave ring after impact
+                if ($this->stamp_timer >= 0.62) {
+                    $ru = clampf(($this->stamp_timer - 0.62) / 0.55, 0.0, 1.0);
+                    $ring_r = $hex_r * lerpf(1.05, 1.95, 1.0 - (1.0 - $ru) * (1.0 - $ru));
+                    $ring_pts = self::_pointy_hex($c, $ring_r);
+                    $ring_pts->append($ring_pts[0]);
+                    $this->draw_polyline($ring_pts, new Color('#FFD84D', (1.0 - $ru) * 0.92), 4.0 * (1.0 - $ru * 0.5), true);
+                }
+
+                $sc_r = $hex_r * $stamp_scale;
+                $this->_draw_stamped_mole_hex($c + new Vector2(0.0, $stamp_y_off), $sc_r, $this->stamp_target_day, $no_mis, $stamp_alpha, $f_extra);
+            }
+        } elseif ($this->stamp_show_callout && $this->stamp_target_day >= 1) {
+            // Keep mole stamp proudly visible on the just-cleared date!
+            $c = $this->_day_center($this->stamp_target_day, $m);
+            /** @var GDDictionary<string, mixed> $rec */
+            $rec = $this->day_records[$this->stamp_target_day] ?? dict();
+            $no_mis = (bool) ($rec['no_mistake'] ?? true);
+            $this->_draw_stamped_mole_hex($c, $hex_r, $this->stamp_target_day, $no_mis, 1.0, $f_extra);
+        }
+
+        // 4. Confetti / sparkle particles
+        foreach ($this->particles as $p_var) {
+            /** @var GDDictionary<string, mixed> $p */
+            $p = $p_var;
+            $a = 1.0 - clampf((float) $p['life'] / (float) $p['max_life'], 0.0, 1.0);
+            /** @var Color $col */
+            $col = $p['col'];
+            $col->a = $a;
+            $this->draw_circle($p['pos'], (float) $p['size'] * (0.4 + 0.6 * $a), $col);
+        }
+
+        // 5. Bouncy "ポンッ！★" callout pill above the stamped day
+        if ($this->stamp_show_callout && $this->stamp_target_day >= 1) {
+            $c = $this->_day_center($this->stamp_target_day, $m);
+            $bob = sin($this->idle_time * 5.0) * 2.5;
+            $tag_txt = 'ポンッ！★';
+            $sz = 12;
+            $tw = $f_extra->get_string_size($tag_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, $sz)->x;
+            $bw = $tw + 18.0;
+            $bh = 24.0;
+            $bx = clampf($c->x - $bw * 0.5, 4.0, $this->size->x - $bw - 4.0);
+            $by = $c->y - $hex_r - $bh - 4.0 + $bob;
+            $this->_draw_pill(new Rect2($bx, $by + 2.5, $bw, $bh), new Color(0.28, 0.18, 0.12, 0.22));
+            $this->_draw_pill(new Rect2($bx - 2.0, $by - 2.0, $bw + 4.0, $bh + 4.0), Color::WHITE);
+            $this->_draw_pill(new Rect2($bx, $by, $bw, $bh), new Color('#FF7B3B'));
+            $this->draw_string($f_extra, new Vector2($bx + ($bw - $tw) * 0.5, $by + 16.5), $tag_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, $sz, Color::WHITE);
+        }
+    }
+
+    private function _draw_day_hex(Vector2 $c, float $r, int $d, bool $is_cleared, bool $no_mis, bool $is_future, bool $is_sel, Font $f_extra, Font $f_bold): void
+    {
+        $is_today = $this->_is_today_day($d);
+        $is_pressed = ($this->pressed_day === $d);
+        /** @var Vector2 $p */
+        $p = $c + ($is_pressed ? new Vector2(0.0, 3.0) : Vector2::ZERO);
+
+        if ($is_cleared) {
+            /** @var Color $fill_col */
+            $fill_col = $no_mis ? new Color('#5EB882') : new Color('#9FDAB2');
+            /** @var Color $lip_col */
+            $lip_col = $no_mis ? new Color('#3D8E5E') : new Color('#6EB887');
+            // Today uses sky-blue border; normal cleared uses crisp white (never yellow!)
+            /** @var Color $stroke_col */
+            $stroke_col = $is_today ? new Color('#3898D8') : Color::WHITE;
+            $sw = $is_today ? 3.2 : 2.2;
+
+            $lip = self::_pointy_hex($c + new Vector2(0.0, 4.0), $r - 1.8);
+            $this->draw_colored_polygon($lip, $lip_col);
+            $pts = self::_pointy_hex($p, $r - 1.8);
+            $this->draw_colored_polygon($pts, $fill_col);
+            /** @var PackedVector2Array $border */
+            $border = $pts->duplicate();
+            $border->append($pts[0]);
+            $this->draw_polyline($border, $stroke_col, $sw, true);
+
+            $mk = $no_mis ? '★' : '✓';
+            /** @var Color $mk_col */
+            $mk_col = $no_mis ? new Color('#FFF5B8') : new Color('#22643D');
+            $mk_sz = (int) roundf($r * 0.44);
+            $mk_w = $f_extra->get_string_size($mk, HORIZONTAL_ALIGNMENT_LEFT, -1, $mk_sz)->x;
+            $this->draw_string($f_extra, new Vector2($p->x - $mk_w * 0.5, $p->y - $r * 0.20), $mk, HORIZONTAL_ALIGNMENT_LEFT, -1, $mk_sz, $mk_col);
+
+            $num_s = (string) $d;
+            $num_sz = (int) roundf($r * 0.62);
+            $num_w = $f_extra->get_string_size($num_s, HORIZONTAL_ALIGNMENT_LEFT, -1, $num_sz)->x;
+            /** @var Color $num_col */
+            $num_col = $no_mis ? Color::WHITE : new Color('#1F5434');
+            $this->draw_string($f_extra, new Vector2($p->x - $num_w * 0.5, $p->y + $r * 0.46), $num_s, HORIZONTAL_ALIGNMENT_LEFT, -1, $num_sz, $num_col);
+
+            if ($is_today) {
+                $this->draw_circle(new Vector2($p->x, $p->y + $r * 0.72), 3.6, Color::WHITE);
+                $this->draw_circle(new Vector2($p->x, $p->y + $r * 0.72), 2.4, new Color('#3898D8'));
+            }
+        } elseif (!$is_future) {
+            // Today uses distinct sky-blue tint/border so it never looks like the orange-gold selection ring
+            /** @var Color $fill_col */
+            $fill_col = $is_today ? new Color('#EBF7FE') : new Color('#FFFDF9');
+            /** @var Color $lip_col */
+            $lip_col = $is_today ? new Color('#5CAEE3') : new Color('#E2D5C4');
+            /** @var Color $stroke_col */
+            $stroke_col = $is_today ? new Color('#3898D8') : new Color('#DDD0BF');
+            $sw = $is_today ? 3.0 : 2.0;
+
+            $lip = self::_pointy_hex($c + new Vector2(0.0, 3.2), $r - 2.0);
+            $this->draw_colored_polygon($lip, $lip_col);
+            $pts = self::_pointy_hex($p, $r - 2.0);
+            $this->draw_colored_polygon($pts, $fill_col);
+            /** @var PackedVector2Array $border */
+            $border = $pts->duplicate();
+            $border->append($pts[0]);
+            $this->draw_polyline($border, $stroke_col, $sw, true);
+
+            $num_s = (string) $d;
+            $num_sz = (int) roundf($r * 0.62);
+            $num_w = $f_extra->get_string_size($num_s, HORIZONTAL_ALIGNMENT_LEFT, -1, $num_sz)->x;
+            /** @var Color $num_col */
+            $num_col = $is_today ? new Color('#1F6FA3') : new Color('#6E584D');
+            $this->draw_string($f_extra, new Vector2($p->x - $num_w * 0.5, $p->y + $r * 0.24), $num_s, HORIZONTAL_ALIGNMENT_LEFT, -1, $num_sz, $num_col);
+            if ($is_today) {
+                $this->draw_circle(new Vector2($p->x, $p->y + $r * 0.58), 3.2, new Color('#3898D8'));
+            }
+        } else {
+            $pts = self::_pointy_hex($c, $r - 2.5);
+            $this->draw_colored_polygon($pts, new Color('#F5EFE6'));
+            /** @var PackedVector2Array $border */
+            $border = $pts->duplicate();
+            $border->append($pts[0]);
+            $this->draw_polyline($border, new Color('#EAE1D4'), 1.6, true);
+
+            $num_s = (string) $d;
+            $num_sz = (int) roundf($r * 0.56);
+            $num_w = $f_bold->get_string_size($num_s, HORIZONTAL_ALIGNMENT_LEFT, -1, $num_sz)->x;
+            $this->draw_string($f_bold, new Vector2($c->x - $num_w * 0.5, $c->y + $r * 0.22), $num_s, HORIZONTAL_ALIGNMENT_LEFT, -1, $num_sz, new Color('#C2B4A6'));
+        }
+
+        // Exclusive selection frame: ONLY the single currently selected date shows this warm orange-gold outer ring!
+        if ($is_sel && !$is_future) {
+            $sel_pts = self::_pointy_hex($p, $r + 2.2);
+            /** @var PackedVector2Array $sel_out */
+            $sel_out = $sel_pts->duplicate();
+            $sel_out->append($sel_pts[0]);
+            $this->draw_polyline($sel_out, new Color('#F59E0B'), 4.2, true);
+            foreach ($sel_pts as $pt) {
+                $this->draw_circle($pt, 2.1, new Color('#F59E0B'));
+            }
+        }
+    }
+
+    private function _draw_stamped_mole_hex(Vector2 $c, float $r, int $d, bool $no_mis, float $alpha, Font $f_extra): void
+    {
+        /** @var Color $fill_col */
+        $fill_col = $no_mis ? new Color('#5EB882', $alpha) : new Color('#9FDAB2', $alpha);
+        /** @var Color $lip_col */
+        $lip_col = $no_mis ? new Color('#3D8E5E', $alpha) : new Color('#6EB887', $alpha);
+        /** @var Color $ring_col */
+        $ring_col = new Color('#FFD84D', $alpha);
+
+        $lip = self::_pointy_hex($c + new Vector2(0.0, 4.0), $r - 1.0);
+        $this->draw_colored_polygon($lip, $lip_col);
+        $pts = self::_pointy_hex($c, $r - 1.0);
+        $this->draw_colored_polygon($pts, $fill_col);
+        /** @var PackedVector2Array $border */
+        $border = $pts->duplicate();
+        $border->append($pts[0]);
+        $this->draw_polyline($border, $ring_col, 4.0, true);
+
+        if ($this->tex_mole_happy !== null) {
+            $m_sz = $r * 1.18;
+            $this->draw_texture_rect($this->tex_mole_happy, new Rect2($c->x - $m_sz * 0.5, $c->y - $m_sz * 0.60, $m_sz, $m_sz), false, new Color(1, 1, 1, $alpha));
+        }
+
+        $num_s = (string) $d;
+        $num_sz = (int) roundf($r * 0.48);
+        $num_w = $f_extra->get_string_size($num_s, HORIZONTAL_ALIGNMENT_LEFT, -1, $num_sz)->x;
+        $this->draw_string($f_extra, new Vector2($c->x - $num_w * 0.5, $c->y + $r * 0.72), $num_s, HORIZONTAL_ALIGNMENT_LEFT, -1, $num_sz, new Color(1, 1, 1, $alpha));
+    }
+
+    private function _draw_pill(Rect2 $rect, Color $col): void
+    {
+        $rad = $rect->size->y * 0.5;
+        $this->draw_circle(new Vector2($rect->position->x + $rad, $rect->position->y + $rad), $rad, $col);
+        $this->draw_circle(new Vector2($rect->position->x + $rect->size->x - $rad, $rect->position->y + $rad), $rad, $col);
+        $this->draw_rect(new Rect2($rect->position->x + $rad, $rect->position->y, $rect->size->x - $rad * 2.0, $rect->size->y), $col);
+    }
+}

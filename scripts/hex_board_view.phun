@@ -1,0 +1,1748 @@
+<?php
+
+class HexBoardView extends Control
+{
+    #[Signal]
+    public function state_changed(GDArray $region_status): void {}
+
+    #[Signal]
+    public function mistake_occurred(): void {}
+
+    #[Signal]
+    public function correct_mole_placed(int $region_id): void {}
+
+    #[Signal]
+    public function puzzle_solved(): void {}
+
+    #[Signal]
+    public function guide_axis_changed(int $axis_idx): void {}
+
+    #[Signal]
+    public function sfx_requested(string $sfx_name, float $pitch_jitter): void {}
+
+    #[Signal]
+    public function sfx_pitched_requested(string $sfx_name, float $pitch): void {}
+
+    // High-separation cozy meadow palette (keep in sync with HexBoardGenerator.PALETTE_REF)
+    /** @var GDArray<Color> */
+    public const array PALETTE = [
+        new Color('#F5A3B7'), // 0: Sakura Pink
+        new Color('#7DC4E8'), // 1: Sky Blue
+        new Color('#8FD18E'), // 2: Fresh Meadow Green
+        new Color('#F7D46B'), // 3: Sunny Honey Yellow
+        new Color('#C3A6E8'), // 4: Soft Lavender
+        new Color('#F5A875'), // 5: Warm Apricot Orange
+        new Color('#6EC9BD'), // 6: Mint Turquoise
+        new Color('#8E9FE8'), // 7: Periwinkle Indigo
+        new Color('#E67E7E'), // 8: Terracotta Coral Red
+        new Color('#C9D977'), // 9: Lime Moss
+        new Color('#D6B494'), // 10: Warm Biscuit Sand
+    ];
+
+    // Grass growth direction / silhouette per palette index so close hues remain doubly distinct:
+    // 0 = upright tuft (\|/), 1 = lean right (///), 2 = lean left (\\\),
+    // 3 = round clover leaves, 4 = wide V sprig, 5 = twin outward arch
+    /** @var GDArray<int> */
+    public const array GRASS_STYLE_BY_COLOR = [
+        1, // 0: Sakura Pink      -> lean right (opposite of Coral Red)
+        1, // 1: Sky Blue         -> lean right (opposite of Periwinkle)
+        0, // 2: Fresh Green      -> upright tuft (distinct from Lime clover & Mint wide-V)
+        0, // 3: Honey Yellow     -> upright tuft
+        3, // 4: Soft Lavender    -> round clover
+        4, // 5: Warm Apricot     -> wide V sprig
+        4, // 6: Mint Turquoise   -> wide V sprig
+        2, // 7: Periwinkle       -> lean left (opposite of Sky Blue)
+        2, // 8: Coral Red        -> lean left (opposite of Sakura Pink)
+        3, // 9: Lime Moss        -> round clover (distinct from Fresh Green)
+        5, // 10: Biscuit Sand    -> twin outward arch
+    ];
+
+    // Pentatonic-ish upward pitch steps for swipe combos & domino waves
+    /** @var GDArray<float> */
+    public const array COMBO_PITCHES = [
+        0.96, 1.02, 1.08, 1.15, 1.22, 1.30, 1.38, 1.47, 1.56, 1.65,
+    ];
+
+    public const Color ERROR_COLOR = new Color('#E55353');
+    public const Color GUIDE_BTN_BG = new Color('#FFFFFF');
+    public const Color GUIDE_BTN_ACTIVE = new Color('#5A9E8F');
+    public const Color GUIDE_ICON_DARK = new Color('#4A352B');
+    public const float LONG_PRESS_DURATION = 0.26;
+    public const float LONG_PRESS_VISUAL_START = 0.06;
+    public const float DRAG_THRESHOLD = 12.0;
+    public const float SQRT3 = 1.7320508075688772;
+
+    // Precomputed unit pointy-top hex vertices (angles -30, 30, 90, 150, 210, 270 deg)
+    /** @var GDArray<Vector2> */
+    public const array UNIT_HEX = [
+        new Vector2(0.8660254038, -0.5),
+        new Vector2(0.8660254038, 0.5),
+        new Vector2(0.0, 1.0),
+        new Vector2(-0.8660254038, 0.5),
+        new Vector2(-0.8660254038, -0.5),
+        new Vector2(0.0, -1.0),
+    ];
+
+    /** @var GDArray<Vector2i> */
+    public const array HEX_DIRS = [
+        new Vector2i(1, 0),   // edge 0 (east)         -> vertices 0..1
+        new Vector2i(0, 1),   // edge 1 (bottom-right) -> vertices 1..2
+        new Vector2i(-1, 1),  // edge 2 (bottom-left)  -> vertices 2..3
+        new Vector2i(-1, 0),  // edge 3 (west)         -> vertices 3..4
+        new Vector2i(0, -1),  // edge 4 (top-left)     -> vertices 4..5
+        new Vector2i(1, -1),  // edge 5 (top-right)    -> vertices 5..0
+    ];
+
+    public ?Texture2D $tex_mole_happy = null;
+    public ?Texture2D $tex_mole_panic = null;
+    public ?Texture2D $tex_dirt_mound = null;
+
+    // Separate static terrain layer & 60fps dynamic layer (moles/particles/ripples)
+    private ?Control $_terrain_canvas = null;
+    private ?Control $_dynamic_canvas = null;
+
+    public int $hex_radius = 3;
+    public int $num_moles = 7;
+
+    /** @var GDArray<Vector2i> */
+    public GDArray|array $coords = [];
+    public GDDictionary|array $coord_to_id = [];
+
+    /** @var GDArray<int> */
+    public GDArray|array $regions = [];
+    public GDDictionary|array $solution_set = [];
+
+    /** @var GDArray<int> */
+    public GDArray|array $states = [];
+
+    /** @var GDArray<bool> */
+    public GDArray|array $conflicts = [];
+
+    /** @var GDArray<float> */
+    public GDArray|array $cell_scales = [];
+
+    /** @var GDArray<float> */
+    public GDArray|array $cell_bounce_v = [];
+
+    /** @var GDArray<float> */
+    public GDArray|array $cell_reveal_delay = [];
+    public GDArray|array $undo_stack = [];
+
+    // Geometry cache (rebuilt only on setup_board / resize -> zero trig/dict work per frame!)
+    public float $cached_hex_size = 24.0;
+    public Vector2 $cached_origin = Vector2::ZERO;
+    public PackedVector2Array $cached_centers = new PackedVector2Array();
+
+    /** @var GDArray<PackedVector2Array> */
+    public GDArray|array $cached_fill_polys = [];
+
+    /** @var GDArray<PackedVector2Array> */
+    public GDArray|array $cached_bevel_top = [];
+
+    /** @var GDArray<PackedVector2Array> */
+    public GDArray|array $cached_bevel_bot = [];
+
+    /** @var GDArray<PackedVector2Array> */
+    public GDArray|array $cached_lip_polys = [];
+    public PackedInt32Array $cached_lip_rids = new PackedInt32Array();
+    public PackedVector2Array $cached_inner_edges = new PackedVector2Array();
+    public PackedVector2Array $cached_region_edges = new PackedVector2Array();
+    public PackedVector2Array $cached_outer_edges = new PackedVector2Array();
+    public GDArray|array $cached_axis_rails = [new PackedVector2Array(), new PackedVector2Array(), new PackedVector2Array()];
+
+    /** @var GDArray<Color> */
+    public GDArray|array $cached_top_hi_cols = [];
+
+    /** @var GDArray<Color> */
+    public GDArray|array $cached_bot_sh_cols = [];
+
+    /** @var GDArray<Color> */
+    public GDArray|array $cached_pit_cols = [];
+
+    /** @var GDArray<Color> */
+    public GDArray|array $cached_rock_pit_cols = [];
+
+    /** @var GDArray<Color> */
+    public GDArray|array $cached_grass_dark_cols = [];
+
+    /** @var GDArray<Color> */
+    public GDArray|array $cached_grass_hi_cols = [];
+
+    /** @var GDArray<Color> */
+    public GDArray|array $cached_trampled_cols = [];
+
+    /** @var GDArray<Color> */
+    public GDArray|array $cached_lip_cols = [];
+
+    public bool $auto_x_enabled = false;
+    public bool $haptics_enabled = true;
+    public bool $is_solved = false;
+    public bool $is_input_locked = false;
+
+    // Toggled direction guide (-1 = OFF, 0 = q ↘, 1 = s ↙, 2 = r ↔)
+    public int $active_guide_axis = -1;
+
+    public bool $pointer_down = false;
+    public Vector2 $pointer_start_pos = Vector2::ZERO;
+    public Vector2 $last_drag_pos = Vector2::ZERO;
+    public int $active_cell = -1;
+    public float $press_elapsed = 0.0;
+    public bool $is_dragging = false;
+    public int $drag_target_state = CellState::CROSS;
+    public bool $long_press_triggered = false;
+    public GDArray|array $current_stroke_undo = [];
+    public GDDictionary|array $stroke_visited = [];
+    public int $stroke_combo_idx = 0;
+
+    public GDArray|array $domino_sfx_queue = [];
+    public int $wrong_flash_cell = -1;
+    public float $wrong_flash_timer = 0.0;
+    public GDArray|array $particles = [];
+    public GDArray|array $ripples = [];
+    public float $board_flash_alpha = 0.0;
+    public float $pulse_time = 0.0;
+    public float $win_wave_time = -1.0;
+
+    public bool $terrain_dirty = true;
+    public bool $dynamic_dirty = true;
+
+    public function _ready(): void
+    {
+        if ($this->_terrain_canvas !== null) {
+            return;
+        }
+        $this->tex_mole_happy = load('res://assets/mole_happy.png');
+        $this->tex_mole_panic = load('res://assets/mole_panic.png');
+        $this->tex_dirt_mound = load('res://assets/dirt_mound.png');
+        $this->mouse_filter = Control::MOUSE_FILTER_STOP;
+
+        $this->_precompute_color_tables();
+
+        $this->_terrain_canvas = new Control();
+        $this->_terrain_canvas->set_anchors_preset(Control::PRESET_FULL_RECT);
+        $this->_terrain_canvas->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+        $terrain_cb = $this->_draw_terrain(...);
+        $this->_terrain_canvas->draw->connect($terrain_cb->bind($this->_terrain_canvas));
+        $this->add_child($this->_terrain_canvas);
+
+        $this->_dynamic_canvas = new Control();
+        $this->_dynamic_canvas->set_anchors_preset(Control::PRESET_FULL_RECT);
+        $this->_dynamic_canvas->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+        $dynamic_cb = $this->_draw_dynamic(...);
+        $this->_dynamic_canvas->draw->connect($dynamic_cb->bind($this->_dynamic_canvas));
+        $this->add_child($this->_dynamic_canvas);
+    }
+
+    public function _notification(int $what): void
+    {
+        if ($what === NOTIFICATION_RESIZED && !$this->coords->is_empty()) {
+            $this->_rebuild_geometry_cache();
+            $this->_mark_all_dirty();
+        }
+    }
+
+    private function _precompute_color_tables(): void
+    {
+        $this->cached_top_hi_cols->clear();
+        $this->cached_bot_sh_cols->clear();
+        $this->cached_pit_cols->clear();
+        $this->cached_rock_pit_cols->clear();
+        $this->cached_grass_dark_cols->clear();
+        $this->cached_grass_hi_cols->clear();
+        $this->cached_trampled_cols->clear();
+        $this->cached_lip_cols->clear();
+        foreach (self::PALETTE as $base_col_var) {
+            /** @var Color $base_col */
+            $base_col = $base_col_var;
+            $hi = $base_col->lightened(0.34);
+            $hi->a = 0.78;
+            $this->cached_top_hi_cols->append($hi);
+
+            $sh = $base_col->darkened(0.24);
+            $sh->a = 0.65;
+            $this->cached_bot_sh_cols->append($sh);
+
+            $this->cached_pit_cols->append($base_col->lerp(new Color('#C9BEB2'), 0.44)->darkened(0.14));
+            $this->cached_rock_pit_cols->append($base_col->lerp(new Color('#BFB3A6'), 0.52)->darkened(0.18));
+            $this->cached_grass_dark_cols->append($base_col->darkened(0.23));
+            $this->cached_grass_hi_cols->append($base_col->lightened(0.42));
+            $this->cached_trampled_cols->append($base_col->lerp(new Color('#7A685A'), 0.38));
+            $this->cached_lip_cols->append($base_col->darkened(0.22));
+        }
+    }
+
+    public function toggle_guide_axis(int $axis_idx): int
+    {
+        if ($this->active_guide_axis === $axis_idx) {
+            $this->active_guide_axis = -1;
+        } else {
+            $this->active_guide_axis = $axis_idx;
+        }
+        $this->sfx_requested->emit('ui_click', 0.04);
+        $this->guide_axis_changed->emit($this->active_guide_axis);
+        $this->_mark_terrain_dirty();
+        return $this->active_guide_axis;
+    }
+
+    public static function draw_guide_arrow_icon(Control $ctrl, int $axis_idx, bool $is_active): void
+    {
+        /** @var Vector2 $c */
+        $c = $ctrl->size * 0.5;
+        /** @var Color $col */
+        $col = $is_active ? Color::WHITE : self::GUIDE_ICON_DARK;
+        /** @var Vector2 $dir */
+        $dir = new Vector2(1.0, 0.0);
+        if ($axis_idx === 0) {
+            // q-axis: top-left to bottom-right (60 deg down-right)
+            $dir = new Vector2(0.5, 0.8660254)->normalized();
+        } elseif ($axis_idx === 1) {
+            // s-axis: top-right to bottom-left (60 deg down-left)
+            $dir = new Vector2(-0.5, 0.8660254)->normalized();
+        } else {
+            // r-axis: horizontal left-right
+            $dir = new Vector2(1.0, 0.0);
+        }
+
+        /** @var Vector2 $perp */
+        $perp = new Vector2(-$dir->y, $dir->x);
+        $half_len = 9.5;
+        /** @var Vector2 $p_start */
+        $p_start = $c - $dir * $half_len;
+        /** @var Vector2 $p_end */
+        $p_end = $c + $dir * $half_len;
+        $ctrl->draw_line($p_start, $p_end, $col, 2.6, true);
+
+        $head_len = 5.4;
+        $wing = 4.4;
+        $ctrl->draw_line($p_end, $p_end - $dir * $head_len + $perp * $wing, $col, 2.4, true);
+        $ctrl->draw_line($p_end, $p_end - $dir * $head_len - $perp * $wing, $col, 2.4, true);
+        if ($axis_idx === 2) {
+            $ctrl->draw_line($p_start, $p_start + $dir * $head_len + $perp * $wing, $col, 2.4, true);
+            $ctrl->draw_line($p_start, $p_start + $dir * $head_len - $perp * $wing, $col, 2.4, true);
+        }
+
+        /** @var Color $rail_col */
+        $rail_col = new Color($col->r, $col->g, $col->b, 0.45);
+        $rail_off = 7.2;
+        $rail_half = 6.2;
+        $ctrl->draw_line($c + $perp * $rail_off - $dir * $rail_half, $c + $perp * $rail_off + $dir * $rail_half, $rail_col, 1.6, true);
+        $ctrl->draw_line($c - $perp * $rail_off - $dir * $rail_half, $c - $perp * $rail_off + $dir * $rail_half, $rail_col, 1.6, true);
+    }
+
+    public function setup_board(GDDictionary $puzzle): void
+    {
+        if ($this->cached_grass_dark_cols->is_empty()) {
+            $this->_precompute_color_tables();
+        }
+        $this->hex_radius = (int) ($puzzle['radius'] ?? 3);
+        $this->num_moles = (int) ($puzzle['size'] ?? (2 * $this->hex_radius + 1));
+
+        $this->coords = collect();
+        $this->coord_to_id->clear();
+        /** @var GDArray $raw_coords */
+        $raw_coords = $puzzle['coords'] ?? collect();
+        foreach ($raw_coords as $v_var) {
+            /** @var Vector2i $v */
+            $v = $v_var;
+            $this->coord_to_id[$v] = $this->coords->size();
+            $this->coords->append($v);
+        }
+
+        $this->regions = collect();
+        /** @var GDArray $raw_regions */
+        $raw_regions = $puzzle['regions'] ?? collect();
+        foreach ($raw_regions as $r_var) {
+            $this->regions->append((int) $r_var);
+        }
+
+        $this->solution_set->clear();
+        /** @var GDArray $raw_solution */
+        $raw_solution = $puzzle['solution'] ?? collect();
+        foreach ($raw_solution as $cid_var) {
+            $this->solution_set[(int) $cid_var] = true;
+        }
+
+        $m = $this->coords->size();
+        $this->states = collect();
+        $this->conflicts = collect();
+        $this->cell_scales = collect();
+        $this->cell_bounce_v = collect();
+        $this->cell_reveal_delay = collect();
+        $this->states->resize($m);
+        $this->conflicts->resize($m);
+        $this->cell_scales->resize($m);
+        $this->cell_bounce_v->resize($m);
+        $this->cell_reveal_delay->resize($m);
+        $this->states->fill(CellState::EMPTY);
+        $this->conflicts->fill(false);
+        $this->cell_scales->fill(1.0);
+        $this->cell_bounce_v->fill(0.0);
+        $this->cell_reveal_delay->fill(0.0);
+
+        $this->undo_stack->clear();
+        $this->domino_sfx_queue->clear();
+        $this->particles->clear();
+        $this->ripples->clear();
+        $this->board_flash_alpha = 0.0;
+        $this->wrong_flash_cell = -1;
+        $this->wrong_flash_timer = 0.0;
+        $this->active_guide_axis = -1;
+        $this->is_solved = false;
+        $this->is_input_locked = false;
+        $this->pointer_down = false;
+        $this->active_cell = -1;
+        $this->stroke_combo_idx = 0;
+        $this->win_wave_time = -1.0;
+
+        $this->_rebuild_geometry_cache();
+        $this->guide_axis_changed->emit($this->active_guide_axis);
+        $this->_emit_region_status();
+        $this->_mark_all_dirty();
+    }
+
+    private function _mark_terrain_dirty(): void
+    {
+        $this->terrain_dirty = true;
+        if ($this->_terrain_canvas !== null) {
+            $this->_terrain_canvas->queue_redraw();
+        }
+    }
+
+    private function _mark_dynamic_dirty(): void
+    {
+        $this->dynamic_dirty = true;
+        if ($this->_dynamic_canvas !== null) {
+            $this->_dynamic_canvas->queue_redraw();
+        }
+    }
+
+    private function _mark_all_dirty(): void
+    {
+        $this->_mark_terrain_dirty();
+        $this->_mark_dynamic_dirty();
+    }
+
+    public function _process(float $delta): void
+    {
+        if ($this->coords->is_empty()) {
+            return;
+        }
+
+        $need_terrain = false;
+        $need_dynamic = false;
+        $this->pulse_time += $delta;
+
+        // Only redraw the lightweight dynamic layer (~11 moles) for living idle breathing
+        if ($this->_has_any_mole() || $this->_has_any_conflict()) {
+            $need_dynamic = true;
+        }
+
+        if ($this->wrong_flash_timer > 0.0) {
+            $this->wrong_flash_timer -= $delta;
+            if ($this->wrong_flash_timer <= 0.0) {
+                $this->wrong_flash_cell = -1;
+                $need_terrain = true;
+            }
+            $need_dynamic = true;
+        }
+
+        // Domino auto-trample wave timers
+        for ($i = 0; $i < $this->coords->size(); $i++) {
+            if ((float) $this->cell_reveal_delay[$i] > 0.0) {
+                $this->cell_reveal_delay[$i] = (float) $this->cell_reveal_delay[$i] - $delta;
+                if ((float) $this->cell_reveal_delay[$i] <= 0.0) {
+                    $this->cell_reveal_delay[$i] = 0.0;
+                    if ((int) $this->states[$i] === CellState::CROSS) {
+                        $this->cell_scales[$i] = 0.35;
+                        $this->cell_bounce_v[$i] = 11.5;
+                        $this->_spawn_grass_puff($i, 3);
+                        $need_terrain = true;
+                        $need_dynamic = true;
+                    }
+                }
+            }
+        }
+
+        if (!$this->domino_sfx_queue->is_empty()) {
+            for ($i = $this->domino_sfx_queue->size() - 1; $i >= 0; $i--) {
+                /** @var GDDictionary<string, mixed> $item */
+                $item = $this->domino_sfx_queue[$i];
+                $item['delay'] = (float) $item['delay'] - $delta;
+                if ((float) $item['delay'] <= 0.0) {
+                    $this->sfx_pitched_requested->emit('tap_cross', (float) $item['pitch']);
+                    $this->domino_sfx_queue->remove_at($i);
+                }
+            }
+        }
+
+        if ($this->pointer_down && !$this->is_dragging && !$this->long_press_triggered && !$this->is_solved && !$this->is_input_locked) {
+            if ($this->active_cell >= 0 && (int) $this->states[$this->active_cell] !== CellState::WRONG_CROSS) {
+                $this->press_elapsed += $delta;
+                if ($this->press_elapsed >= self::LONG_PRESS_VISUAL_START) {
+                    $need_dynamic = true;
+                }
+                if ($this->press_elapsed >= self::LONG_PRESS_DURATION) {
+                    $this->long_press_triggered = true;
+                    $this->_trigger_long_press($this->active_cell);
+                    $need_terrain = true;
+                    $need_dynamic = true;
+                }
+            }
+        }
+
+        for ($i = 0; $i < $this->coords->size(); $i++) {
+            $sc = (float) $this->cell_scales[$i];
+            $vel = (float) $this->cell_bounce_v[$i];
+            if (absf($sc - 1.0) > 0.002 || absf($vel) > 0.002) {
+                $force = (1.0 - $sc) * 260.0;
+                $vel = ($vel + $force * $delta) * exp(-14.0 * $delta);
+                $sc += $vel * $delta;
+                $this->cell_scales[$i] = $sc;
+                $this->cell_bounce_v[$i] = $vel;
+                if ((int) $this->states[$i] === CellState::MOLE) {
+                    $need_dynamic = true;
+                } else {
+                    $need_terrain = true;
+                }
+            } else {
+                $this->cell_scales[$i] = 1.0;
+                $this->cell_bounce_v[$i] = 0.0;
+            }
+        }
+
+        if (!$this->particles->is_empty()) {
+            $need_dynamic = true;
+            for ($i = $this->particles->size() - 1; $i >= 0; $i--) {
+                /** @var GDDictionary<string, mixed> $p */
+                $p = $this->particles[$i];
+                $p['life'] = (float) $p['life'] - $delta;
+                if ((float) $p['life'] <= 0.0) {
+                    $this->particles->remove_at($i);
+                    continue;
+                }
+                /** @var Vector2 $vel_v */
+                $vel_v = $p['vel'];
+                $vel_v->y += (float) $p['gravity'] * $delta;
+                $p['vel'] = $vel_v;
+                /** @var Vector2 $p_pos */
+                $p_pos = $p['pos'];
+                $p['pos'] = $p_pos + $vel_v * $delta;
+                $p['rot'] = (float) $p['rot'] + (float) $p['rot_speed'] * $delta;
+            }
+        }
+
+        if (!$this->ripples->is_empty()) {
+            $need_dynamic = true;
+            for ($i = $this->ripples->size() - 1; $i >= 0; $i--) {
+                /** @var GDDictionary<string, mixed> $rp */
+                $rp = $this->ripples[$i];
+                $rp['t'] = (float) $rp['t'] + $delta;
+                if ((float) $rp['t'] >= (float) $rp['dur']) {
+                    $this->ripples->remove_at($i);
+                }
+            }
+        }
+
+        if ($this->board_flash_alpha > 0.0) {
+            $this->board_flash_alpha = maxf(0.0, $this->board_flash_alpha - $delta * 2.2);
+            $need_dynamic = true;
+        }
+
+        if ($this->win_wave_time >= 0.0) {
+            $this->win_wave_time += $delta;
+            $need_dynamic = true;
+        }
+
+        if ($need_terrain) {
+            $this->_mark_terrain_dirty();
+        }
+        if ($need_dynamic) {
+            $this->_mark_dynamic_dirty();
+        }
+    }
+
+    public function _gui_input(InputEvent $event): void
+    {
+        if ($this->is_solved || $this->is_input_locked || $this->coords->is_empty()) {
+            return;
+        }
+
+        if ($event instanceof InputEventMouseButton) {
+            /** @var InputEventMouseButton $mb */
+            $mb = $event;
+            if ($mb->button_index === MOUSE_BUTTON_RIGHT && $mb->pressed) {
+                $rcid = $this->_pos_to_cell($mb->position, false);
+                if ($rcid >= 0) {
+                    $this->_trigger_long_press($rcid);
+                    $this->accept_event();
+                }
+                return;
+            }
+            if ($mb->button_index === MOUSE_BUTTON_LEFT) {
+                if ($mb->pressed) {
+                    $cid = $this->_pos_to_cell($mb->position, false);
+                    if ($cid < 0) {
+                        return;
+                    }
+                    $this->pointer_down = true;
+                    $this->pointer_start_pos = $mb->position;
+                    $this->last_drag_pos = $mb->position;
+                    $this->active_cell = $cid;
+                    $this->press_elapsed = 0.0;
+                    $this->is_dragging = false;
+                    $this->long_press_triggered = false;
+                    $this->current_stroke_undo = collect();
+                    $this->stroke_visited = dict();
+                    $this->stroke_combo_idx = 0;
+                    $this->accept_event();
+                } else {
+                    if ($this->pointer_down) {
+                        if (!$this->is_dragging && !$this->long_press_triggered) {
+                            $this->_trigger_tap($this->active_cell);
+                        } elseif ($this->is_dragging && !$this->current_stroke_undo->is_empty()) {
+                            $this->undo_stack->append($this->current_stroke_undo);
+                            $this->_emit_region_status();
+                        }
+                        $this->pointer_down = false;
+                        $this->is_dragging = false;
+                        $this->active_cell = -1;
+                        $this->stroke_combo_idx = 0;
+                        $this->_mark_dynamic_dirty();
+                        $this->accept_event();
+                    }
+                }
+            }
+        } elseif ($event instanceof InputEventMouseMotion) {
+            /** @var InputEventMouseMotion $mm */
+            $mm = $event;
+            if ($this->pointer_down && !$this->long_press_triggered) {
+                $dist = $mm->position->distance_to($this->pointer_start_pos);
+                if (!$this->is_dragging && $dist >= self::DRAG_THRESHOLD) {
+                    $this->is_dragging = true;
+                    $start_state = (int) $this->states[$this->active_cell];
+                    if ($start_state === CellState::CROSS) {
+                        $this->drag_target_state = CellState::EMPTY;
+                    } else {
+                        $this->drag_target_state = CellState::CROSS;
+                    }
+                    $this->_apply_drag_to_cell($this->active_cell);
+                    $this->last_drag_pos = $this->pointer_start_pos;
+                }
+
+                if ($this->is_dragging) {
+                    $this->_apply_drag_segment($this->last_drag_pos, $mm->position);
+                    $this->last_drag_pos = $mm->position;
+                }
+                $this->accept_event();
+            }
+        }
+    }
+
+    private function _trigger_tap(int $cid): void
+    {
+        $cur = (int) $this->states[$cid];
+        if ($cur === CellState::MOLE || $cur === CellState::WRONG_CROSS) {
+            $this->cell_bounce_v[$cid] = 6.5;
+            $this->sfx_requested->emit('ui_click', 0.05);
+            $this->_mark_all_dirty();
+            return;
+        }
+        $next_state = ($cur === CellState::EMPTY) ? CellState::CROSS : CellState::EMPTY;
+        $this->undo_stack->append(collect([dict(['cid' => $cid, 'prev' => $cur])]));
+        $this->states[$cid] = $next_state;
+        $this->cell_reveal_delay[$cid] = 0.0;
+        if ($next_state === CellState::CROSS) {
+            $this->cell_scales[$cid] = 0.42;
+            $this->cell_bounce_v[$cid] = 9.0;
+            $this->_spawn_grass_puff($cid, 4);
+            $this->sfx_requested->emit('tap_cross', 0.05);
+        } else {
+            $this->cell_scales[$cid] = 0.85;
+            $this->cell_bounce_v[$cid] = 5.5;
+            $this->sfx_requested->emit('erase_cross', 0.05);
+        }
+        $this->_emit_region_status();
+        $this->_mark_all_dirty();
+    }
+
+    private function _apply_drag_segment(Vector2 $from_pos, Vector2 $to_pos): void
+    {
+        $seg_len = $from_pos->distance_to($to_pos);
+        $step_px = 6.0;
+        $steps = maxi(1, (int) ceilf($seg_len / $step_px));
+        for ($s = 1; $s <= $steps; $s++) {
+            $t = (float) $s / (float) $steps;
+            $pt = $from_pos->lerp($to_pos, $t);
+            $cid = $this->_pos_to_cell($pt, true);
+            if ($cid >= 0) {
+                $this->active_cell = $cid;
+                $this->_apply_drag_to_cell($cid);
+            }
+        }
+    }
+
+    private function _apply_drag_to_cell(int $cid): void
+    {
+        if ($this->stroke_visited->has($cid)) {
+            return;
+        }
+        $this->stroke_visited[$cid] = true;
+        $cur = (int) $this->states[$cid];
+        if ($cur === CellState::MOLE || $cur === CellState::WRONG_CROSS) {
+            return;
+        }
+        if ($cur !== $this->drag_target_state) {
+            $this->current_stroke_undo->append(dict(['cid' => $cid, 'prev' => $cur]));
+            $this->states[$cid] = $this->drag_target_state;
+            $this->cell_reveal_delay[$cid] = 0.0;
+            $pitch = (float) self::COMBO_PITCHES[mini($this->stroke_combo_idx, self::COMBO_PITCHES->size() - 1)];
+            $this->stroke_combo_idx += 1;
+            if ($this->drag_target_state === CellState::CROSS) {
+                $this->cell_scales[$cid] = 0.42;
+                $this->cell_bounce_v[$cid] = 8.5;
+                $this->_spawn_grass_puff($cid, 3);
+                $this->sfx_pitched_requested->emit('tap_cross', $pitch);
+            } else {
+                $this->cell_scales[$cid] = 0.88;
+                $this->cell_bounce_v[$cid] = 4.5;
+                $this->sfx_pitched_requested->emit('erase_cross', $pitch);
+            }
+            $this->_mark_all_dirty();
+        }
+    }
+
+    private function _trigger_long_press(int $cid): void
+    {
+        $cur = (int) $this->states[$cid];
+        if ($cur === CellState::WRONG_CROSS) {
+            return;
+        }
+
+        /** @var GDArray $changes */
+        $changes = collect();
+
+        if ($cur === CellState::MOLE) {
+            $changes->append(dict(['cid' => $cid, 'prev' => $cur]));
+            $this->states[$cid] = CellState::EMPTY;
+            $this->_spawn_dirt_burst($cid, 7);
+            $this->_vibrate(16, 110);
+            $this->sfx_requested->emit('mole_hide', 0.05);
+        } else {
+            if (!$this->solution_set->is_empty() && !$this->solution_set->has($cid)) {
+                $this->wrong_flash_cell = $cid;
+                $this->wrong_flash_timer = 0.40;
+                $this->states[$cid] = CellState::WRONG_CROSS;
+                $this->cell_reveal_delay[$cid] = 0.0;
+                $this->cell_scales[$cid] = 0.28;
+                $this->cell_bounce_v[$cid] = 14.0;
+                $this->_spawn_rock_chips($cid, 10);
+                $this->mistake_occurred->emit();
+                $this->_vibrate(55, 255);
+                $this->sfx_requested->emit('error', 0.0);
+                $this->_emit_region_status();
+                $this->_mark_all_dirty();
+                return;
+            }
+
+            $changes->append(dict(['cid' => $cid, 'prev' => $cur]));
+            $this->states[$cid] = CellState::MOLE;
+            $this->cell_reveal_delay[$cid] = 0.0;
+            $this->cell_scales[$cid] = 0.22;
+            $this->cell_bounce_v[$cid] = 16.5;
+            $this->_spawn_dirt_burst($cid, 12);
+            $this->_vibrate(30, 200);
+
+            if ($this->auto_x_enabled) {
+                /** @var Vector2i $v */
+                $v = $this->coords[$cid];
+                $q = (int) $v->x;
+                $r = (int) $v->y;
+                $s = -$q - $r;
+                $rid = (int) $this->regions[$cid];
+                /** @var GDDictionary $scheduled_dists */
+                $scheduled_dists = dict();
+                for ($i = 0; $i < $this->coords->size(); $i++) {
+                    if ($i === $cid || (int) $this->states[$i] !== CellState::EMPTY) {
+                        continue;
+                    }
+                    /** @var Vector2i $v2 */
+                    $v2 = $this->coords[$i];
+                    $s2 = -(int) $v2->x - (int) $v2->y;
+                    $same_axis = ((int) $v2->x === $q || (int) $v2->y === $r || $s2 === $s);
+                    $same_reg = ((int) $this->regions[$i] === $rid);
+                    if ($same_axis || $same_reg) {
+                        $changes->append(dict(['cid' => $i, 'prev' => CellState::EMPTY]));
+                        $this->states[$i] = CellState::CROSS;
+                        $hdist = maxi(absi((int) $v2->x - $q), maxi(absi((int) $v2->y - $r), absi($s2 - $s)));
+                        $delay_sec = (float) $hdist * 0.042;
+                        $this->cell_reveal_delay[$i] = $delay_sec;
+                        if (!$scheduled_dists->has($hdist)) {
+                            $scheduled_dists[$hdist] = true;
+                            $p_idx = clampi($hdist - 1, 0, self::COMBO_PITCHES->size() - 1);
+                            $this->domino_sfx_queue->append(dict([
+                                'delay' => $delay_sec,
+                                'pitch' => self::COMBO_PITCHES[$p_idx],
+                            ]));
+                        }
+                    }
+                }
+            }
+        }
+
+        $this->undo_stack->append($changes);
+        $had_new_conflict = $this->_update_conflicts();
+        if ((int) $this->states[$cid] === CellState::MOLE) {
+            if ($had_new_conflict) {
+                $this->mistake_occurred->emit();
+                $this->_vibrate(48, 240);
+                $this->sfx_requested->emit('error', 0.0);
+            } else {
+                $this->sfx_requested->emit('mole_pop', 0.05);
+                $this->_spawn_correct_ripple($cid, (int) $this->regions[$cid]);
+                $this->board_flash_alpha = 0.18;
+                $this->correct_mole_placed->emit((int) $this->regions[$cid]);
+            }
+        }
+        $this->_emit_region_status();
+        $this->_check_win();
+        $this->_mark_all_dirty();
+    }
+
+    public function undo(): bool
+    {
+        if ($this->undo_stack->is_empty() || $this->is_solved) {
+            return false;
+        }
+        /** @var GDArray $changes */
+        $changes = $this->undo_stack->pop_back();
+        $this->domino_sfx_queue->clear();
+        for ($i = $changes->size() - 1; $i >= 0; $i--) {
+            /** @var GDDictionary<string, mixed> $item */
+            $item = $changes[$i];
+            $cid = (int) $item['cid'];
+            if ((int) $this->states[$cid] === CellState::WRONG_CROSS) {
+                continue;
+            }
+            $this->states[$cid] = (int) $item['prev'];
+            $this->cell_reveal_delay[$cid] = 0.0;
+            $this->cell_scales[$cid] = 0.8;
+            $this->cell_bounce_v[$cid] = 5.0;
+        }
+        $this->sfx_requested->emit('undo', 0.04);
+        $this->_update_conflicts();
+        $this->_emit_region_status();
+        $this->_mark_all_dirty();
+        return true;
+    }
+
+    public function clear_normal_crosses(): bool
+    {
+        if ($this->is_solved || $this->coords->is_empty()) {
+            return false;
+        }
+        /** @var GDArray $changes */
+        $changes = collect();
+        for ($i = 0; $i < $this->coords->size(); $i++) {
+            if ((int) $this->states[$i] === CellState::CROSS) {
+                $changes->append(dict(['cid' => $i, 'prev' => CellState::CROSS]));
+                $this->states[$i] = CellState::EMPTY;
+                $this->cell_reveal_delay[$i] = 0.0;
+            }
+        }
+        if ($changes->is_empty()) {
+            return false;
+        }
+        $this->domino_sfx_queue->clear();
+        $this->undo_stack->append($changes);
+        $this->sfx_requested->emit('erase_cross', 0.04);
+        $this->_emit_region_status();
+        $this->_mark_all_dirty();
+        return true;
+    }
+
+    public function can_undo(): bool
+    {
+        return !$this->undo_stack->is_empty() && !$this->is_solved;
+    }
+
+    private function _update_conflicts(): bool
+    {
+        /** @var GDArray<int> $moles */
+        $moles = collect();
+        for ($i = 0; $i < $this->coords->size(); $i++) {
+            $this->conflicts[$i] = false;
+            if ((int) $this->states[$i] === CellState::MOLE) {
+                $moles->append($i);
+            }
+        }
+
+        $any_conflict = false;
+        for ($i = 0; $i < $moles->size(); $i++) {
+            for ($j = $i + 1; $j < $moles->size(); $j++) {
+                $a = (int) $moles[$i];
+                $b = (int) $moles[$j];
+                if ($this->_cells_share_constraint($a, $b)) {
+                    $this->conflicts[$a] = true;
+                    $this->conflicts[$b] = true;
+                    $any_conflict = true;
+                }
+            }
+        }
+        return $any_conflict;
+    }
+
+    private function _cells_share_constraint(int $a, int $b): bool
+    {
+        if ($a === $b) {
+            return false;
+        }
+        /** @var Vector2i $va */
+        $va = $this->coords[$a];
+        /** @var Vector2i $vb */
+        $vb = $this->coords[$b];
+        $sa = -(int) $va->x - (int) $va->y;
+        $sb = -(int) $vb->x - (int) $vb->y;
+        return $va->x === $vb->x || $va->y === $vb->y || $sa === $sb || (int) $this->regions[$a] === (int) $this->regions[$b];
+    }
+
+    private function _has_any_conflict(): bool
+    {
+        foreach ($this->conflicts as $c) {
+            if ($c) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private function _has_any_mole(): bool
+    {
+        foreach ($this->states as $st) {
+            if ((int) $st === CellState::MOLE) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private function _emit_region_status(): void
+    {
+        /** @var GDArray $status */
+        $status = collect();
+        $status->resize($this->num_moles);
+        $status->fill(0);
+        for ($i = 0; $i < $this->coords->size(); $i++) {
+            if ((int) $this->states[$i] === CellState::MOLE) {
+                $rid = (int) $this->regions[$i];
+                if ($this->conflicts[$i]) {
+                    $status[$rid] = 2;
+                } elseif ((int) $status[$rid] !== 2) {
+                    $status[$rid] = 1;
+                }
+            }
+        }
+        $this->state_changed->emit($status);
+    }
+
+    private function _check_win(): void
+    {
+        if ($this->_has_any_conflict()) {
+            return;
+        }
+        $mole_count = 0;
+        foreach ($this->states as $st) {
+            if ((int) $st === CellState::MOLE) {
+                $mole_count += 1;
+            }
+        }
+        if ($mole_count === $this->num_moles) {
+            $this->is_solved = true;
+            $this->win_wave_time = 0.0;
+            $this->_spawn_confetti();
+            $this->_vibrate(75, 255);
+            $this->sfx_requested->emit('clear', 0.0);
+            $this->puzzle_solved->emit();
+        }
+    }
+
+    private function _vibrate(int $ms, int $amplitude = -1): void
+    {
+        if ($this->haptics_enabled) {
+            HapticsHelper::vibrate($ms, $amplitude);
+        }
+    }
+
+    // =========================================================================
+    // HEX GEOMETRY & PRECOMPUTED CACHE
+    // =========================================================================
+    private function _rebuild_geometry_cache(): void
+    {
+        if ($this->coords->is_empty()) {
+            return;
+        }
+
+        $pad = 6.0;
+        $avail_w = maxf(10.0, $this->size->x - $pad * 2.0);
+        $avail_h = maxf(10.0, $this->size->y - $pad * 2.0);
+        $d = (float) (2 * $this->hex_radius + 1);
+        $by_w = $avail_w / (self::SQRT3 * $d);
+        $by_h = $avail_h / (float) (3 * $this->hex_radius + 2);
+        $this->cached_hex_size = minf($by_w, $by_h);
+        $this->cached_origin = $this->size * 0.5;
+
+        $h = $this->cached_hex_size;
+        $fill_rad = $h + 0.45;
+        $bevel_rad = $h * 0.88;
+        $m = $this->coords->size();
+
+        $this->cached_centers->resize($m);
+        $this->cached_fill_polys->clear();
+        $this->cached_bevel_top->clear();
+        $this->cached_bevel_bot->clear();
+        $this->cached_lip_polys->clear();
+        $this->cached_lip_rids = new PackedInt32Array();
+
+        /** @var PackedVector2Array $inner_edges */
+        $inner_edges = new PackedVector2Array();
+        /** @var PackedVector2Array $region_edges */
+        $region_edges = new PackedVector2Array();
+        /** @var PackedVector2Array $outer_edges */
+        $outer_edges = new PackedVector2Array();
+        /** @var PackedVector2Array $rail_q */
+        $rail_q = new PackedVector2Array();
+        /** @var PackedVector2Array $rail_s */
+        $rail_s = new PackedVector2Array();
+        /** @var PackedVector2Array $rail_r */
+        $rail_r = new PackedVector2Array();
+
+        for ($i = 0; $i < $m; $i++) {
+            /** @var Vector2i $v */
+            $v = $this->coords[$i];
+            $cx = $this->cached_origin->x + $h * self::SQRT3 * ((float) $v->x + (float) $v->y * 0.5);
+            $cy = $this->cached_origin->y + $h * 1.5 * (float) $v->y;
+            /** @var Vector2 $center */
+            $center = new Vector2($cx, $cy);
+            $this->cached_centers[$i] = $center;
+
+            /** @var PackedVector2Array $fp */
+            $fp = new PackedVector2Array();
+            $fp->resize(6);
+            for ($k = 0; $k < 6; $k++) {
+                $fp[$k] = $center + self::UNIT_HEX[$k] * $fill_rad;
+            }
+            $this->cached_fill_polys->append($fp);
+
+            /** @var PackedVector2Array $bt */
+            $bt = new PackedVector2Array([
+                $center + self::UNIT_HEX[3] * $bevel_rad,
+                $center + self::UNIT_HEX[4] * $bevel_rad,
+                $center + self::UNIT_HEX[5] * $bevel_rad,
+                $center + self::UNIT_HEX[0] * $bevel_rad,
+            ]);
+            $this->cached_bevel_top->append($bt);
+
+            /** @var PackedVector2Array $bb */
+            $bb = new PackedVector2Array([
+                $center + self::UNIT_HEX[0] * $bevel_rad,
+                $center + self::UNIT_HEX[1] * $bevel_rad,
+                $center + self::UNIT_HEX[2] * $bevel_rad,
+                $center + self::UNIT_HEX[3] * $bevel_rad,
+            ]);
+            $this->cached_bevel_bot->append($bb);
+
+            // Only cells missing a lower neighbor need the bottom 3D lip polygon
+            $has_br = $this->coord_to_id->has($v + self::HEX_DIRS[1]);
+            $has_bl = $this->coord_to_id->has($v + self::HEX_DIRS[2]);
+            if (!$has_br || !$has_bl) {
+                /** @var PackedVector2Array $lp */
+                $lp = new PackedVector2Array();
+                $lp->resize(6);
+                /** @var Vector2 $lip_c */
+                $lip_c = $center + new Vector2(0.0, 4.0);
+                for ($k = 0; $k < 6; $k++) {
+                    $lp[$k] = $lip_c + self::UNIT_HEX[$k] * $fill_rad;
+                }
+                $this->cached_lip_polys->append($lp);
+                $this->cached_lip_rids->append((int) $this->regions[$i]);
+            }
+
+            // Precompute all edge batches (region borders, inner grid, outer border, 3 axis rails)
+            $rid = (int) $this->regions[$i];
+            $s = -(int) $v->x - (int) $v->y;
+            for ($dir_idx = 0; $dir_idx < 6; $dir_idx++) {
+                /** @var Vector2i $nv */
+                $nv = $v + self::HEX_DIRS[$dir_idx];
+                /** @var Vector2 $p1 */
+                $p1 = $center + self::UNIT_HEX[$dir_idx] * $h;
+                /** @var Vector2 $p2 */
+                $p2 = $center + self::UNIT_HEX[($dir_idx + 1) % 6] * $h;
+                if ($this->coord_to_id->has($nv)) {
+                    $nid = (int) $this->coord_to_id[$nv];
+                    if ($nid > $i) {
+                        if ((int) $this->regions[$nid] === $rid) {
+                            $inner_edges->append($p1);
+                            $inner_edges->append($p2);
+                        } else {
+                            $region_edges->append($p1);
+                            $region_edges->append($p2);
+                        }
+
+                        $ns = -(int) $nv->x - (int) $nv->y;
+                        if ($nv->x !== $v->x) {
+                            $rail_q->append($p1);
+                            $rail_q->append($p2);
+                        }
+                        if ($ns !== $s) {
+                            $rail_s->append($p1);
+                            $rail_s->append($p2);
+                        }
+                        if ($nv->y !== $v->y) {
+                            $rail_r->append($p1);
+                            $rail_r->append($p2);
+                        }
+                    }
+                } else {
+                    $outer_edges->append($p1);
+                    $outer_edges->append($p2);
+                    // Also include outer perimeter in each axis rail so lanes close cleanly at the ends
+                    $rail_q->append($p1);
+                    $rail_q->append($p2);
+                    $rail_s->append($p1);
+                    $rail_s->append($p2);
+                    $rail_r->append($p1);
+                    $rail_r->append($p2);
+                }
+            }
+        }
+
+        $this->cached_inner_edges = $inner_edges;
+        $this->cached_region_edges = $region_edges;
+        $this->cached_outer_edges = $outer_edges;
+        $this->cached_axis_rails = collect([$rail_q, $rail_s, $rail_r]);
+    }
+
+    private function _cell_center(int $cid): Vector2
+    {
+        if ($cid >= 0 && $cid < $this->cached_centers->size()) {
+            return $this->cached_centers[$cid];
+        }
+        $h = $this->cached_hex_size;
+        /** @var Vector2i $v */
+        $v = $this->coords[$cid];
+        return $this->cached_origin + new Vector2($h * self::SQRT3 * ((float) $v->x + (float) $v->y * 0.5), $h * 1.5 * (float) $v->y);
+    }
+
+    private function _pos_to_cell(Vector2 $pos, bool $tighten_for_drag): int
+    {
+        if ($this->coords->is_empty()) {
+            return -1;
+        }
+        $h = $this->cached_hex_size;
+        if ($h <= 0.1) {
+            return -1;
+        }
+        /** @var Vector2 $local */
+        $local = $pos - $this->cached_origin;
+        $fq = (self::SQRT3 / 3.0 * $local->x - 1.0 / 3.0 * $local->y) / $h;
+        $fr = (2.0 / 3.0 * $local->y) / $h;
+        $fs = -$fq - $fr;
+
+        $rq = roundi($fq);
+        $rr = roundi($fr);
+        $rs = roundi($fs);
+
+        $dq = absf((float) $rq - $fq);
+        $dr = absf((float) $rr - $fr);
+        $ds = absf((float) $rs - $fs);
+
+        if ($dq > $dr && $dq > $ds) {
+            $rq = -$rr - $rs;
+        } elseif ($dr > $ds) {
+            $rr = -$rq - $rs;
+        }
+
+        /** @var Vector2i $key */
+        $key = new Vector2i($rq, $rr);
+        if (!$this->coord_to_id->has($key)) {
+            return -1;
+        }
+        $cid = (int) $this->coord_to_id[$key];
+
+        if ($tighten_for_drag) {
+            $center = $this->_cell_center($cid);
+            if ($pos->distance_to($center) > $h * 0.84) {
+                return -1;
+            }
+        }
+        return $cid;
+    }
+
+    // =========================================================================
+    // PARTICLES & RIPPLES
+    // =========================================================================
+    private function _spawn_correct_ripple(int $cid, int $rid): void
+    {
+        $this->ripples->append(dict([
+            'center' => $this->_cell_center($cid),
+            'color' => self::PALETTE[$rid % self::PALETTE->size()],
+            't' => 0.0,
+            'dur' => 0.55,
+        ]));
+    }
+
+    private function _spawn_grass_puff(int $cid, int $cnt): void
+    {
+        $center = $this->_cell_center($cid);
+        $rid = (int) $this->regions[$cid] % self::PALETTE->size();
+        $rng = new RandomNumberGenerator();
+        $rng->randomize();
+        /** @var Color $pal_col */
+        $pal_col = self::PALETTE[$rid];
+        /** @var GDArray<Color> $puff_cols */
+        $puff_cols = collect([
+            $this->cached_grass_dark_cols[$rid],
+            $pal_col->lightened(0.28),
+            new Color('#EFE7DD'),
+        ]);
+        for ($_i = 0; $_i < $cnt; $_i++) {
+            $angle = $rng->randf_range(0.0, TAU);
+            $spd = $rng->randf_range(26.0, 66.0);
+            $this->particles->append(dict([
+                'type' => 'dirt',
+                'pos' => $center + new Vector2($rng->randf_range(-5.0, 5.0), $rng->randf_range(-5.0, 5.0)),
+                'vel' => new Vector2(cos($angle) * $spd, sin($angle) * $spd - 14.0),
+                'gravity' => 140.0,
+                'size' => $rng->randf_range(2.0, 3.8),
+                'color' => $puff_cols[$rng->randi() % $puff_cols->size()],
+                'life' => $rng->randf_range(0.18, 0.30),
+                'max_life' => 0.30,
+                'rot' => 0.0,
+                'rot_speed' => 0.0,
+            ]));
+        }
+    }
+
+    private function _spawn_rock_chips(int $cid, int $cnt): void
+    {
+        $center = $this->_cell_center($cid);
+        $rng = new RandomNumberGenerator();
+        $rng->randomize();
+        /** @var GDArray<Color> $rock_cols */
+        $rock_cols = collect([new Color('#8F857E'), new Color('#6E655F'), new Color('#B0A69E'), new Color('#E56B6B')]);
+        for ($_i = 0; $_i < $cnt; $_i++) {
+            $angle = $rng->randf_range(-PI * 0.95, -PI * 0.05);
+            $spd = $rng->randf_range(85.0, 195.0);
+            $this->particles->append(dict([
+                'type' => 'confetti',
+                'pos' => $center + new Vector2($rng->randf_range(-6.0, 6.0), $rng->randf_range(-4.0, 4.0)),
+                'vel' => new Vector2(cos($angle) * $spd, sin($angle) * $spd),
+                'gravity' => 560.0,
+                'size' => $rng->randf_range(4.2, 7.2),
+                'color' => $rock_cols[$rng->randi() % $rock_cols->size()],
+                'life' => $rng->randf_range(0.32, 0.52),
+                'max_life' => 0.52,
+                'rot' => $rng->randf_range(0.0, TAU),
+                'rot_speed' => $rng->randf_range(-10.0, 10.0),
+            ]));
+        }
+    }
+
+    private function _spawn_dirt_burst(int $cid, int $cnt): void
+    {
+        $h = $this->cached_hex_size;
+        /** @var Vector2 $center */
+        $center = $this->_cell_center($cid) + new Vector2(0, $h * 0.16);
+        $rng = new RandomNumberGenerator();
+        $rng->randomize();
+        /** @var GDArray<Color> $dirt_cols */
+        $dirt_cols = collect([new Color('#80583C'), new Color('#9E7250'), new Color('#BC906C'), new Color('#5A4236')]);
+        for ($_i = 0; $_i < $cnt; $_i++) {
+            $angle = $rng->randf_range(-PI * 0.92, -PI * 0.08);
+            $spd = $rng->randf_range(70.0, 175.0);
+            $this->particles->append(dict([
+                'type' => 'dirt',
+                'pos' => $center + new Vector2($rng->randf_range(-8.0, 8.0), $rng->randf_range(-3.0, 5.0)),
+                'vel' => new Vector2(cos($angle) * $spd, sin($angle) * $spd),
+                'gravity' => 520.0,
+                'size' => $rng->randf_range(3.2, 6.2),
+                'color' => $dirt_cols[$rng->randi() % $dirt_cols->size()],
+                'life' => $rng->randf_range(0.28, 0.46),
+                'max_life' => 0.46,
+                'rot' => 0.0,
+                'rot_speed' => 0.0,
+            ]));
+        }
+    }
+
+    private function _spawn_confetti(): void
+    {
+        $rng = new RandomNumberGenerator();
+        $rng->randomize();
+        for ($_i = 0; $_i < 42; $_i++) {
+            $this->particles->append(dict([
+                'type' => 'confetti',
+                'pos' => new Vector2($rng->randf_range(20.0, $this->size->x - 20.0), $rng->randf_range(-30.0, $this->size->y * 0.25)),
+                'vel' => new Vector2($rng->randf_range(-70.0, 70.0), $rng->randf_range(-120.0, -30.0)),
+                'gravity' => 260.0,
+                'size' => $rng->randf_range(6.0, 10.0),
+                'color' => self::PALETTE[$rng->randi() % self::PALETTE->size()],
+                'life' => $rng->randf_range(1.2, 2.2),
+                'max_life' => 2.2,
+                'rot' => $rng->randf_range(0.0, TAU),
+                'rot_speed' => $rng->randf_range(-8.0, 8.0),
+            ]));
+        }
+    }
+
+    // =========================================================================
+    // LAYER A: STATIC TERRAIN (Cached geometry, zero draw_set_transform, dirty-only!)
+    // =========================================================================
+    private function _draw_terrain(Control $c): void
+    {
+        $this->terrain_dirty = false;
+        if ($this->coords->is_empty()) {
+            return;
+        }
+
+        $h = $this->cached_hex_size;
+        $tile_diam = $h * self::SQRT3;
+        $bevel_w = maxf(2.4, $h * 0.13);
+        /** @var Color $pit_top_shadow */
+        $pit_top_shadow = new Color(0.18, 0.12, 0.08, 0.30);
+        /** @var Color $pit_bot_light */
+        $pit_bot_light = new Color(1.0, 1.0, 1.0, 0.26);
+        /** @var Color $lane_light_tint */
+        $lane_light_tint = new Color(1.0, 1.0, 1.0, 0.30);
+        /** @var Color $lane_dim_tint */
+        $lane_dim_tint = new Color(0.20, 0.14, 0.10, 0.08);
+
+        // 0. Soft bottom 3D lip (only lower-perimeter hexes!)
+        for ($li = 0; $li < $this->cached_lip_polys->size(); $li++) {
+            $lrid = (int) $this->cached_lip_rids[$li] % self::PALETTE->size();
+            $c->draw_colored_polygon($this->cached_lip_polys[$li], $this->cached_lip_cols[$lrid]);
+        }
+
+        // 1. Seamless hex fills + 2-polyline bevels + meadow grass / trampled grass / rocks
+        for ($i = 0; $i < $this->coords->size(); $i++) {
+            /** @var Vector2 $center */
+            $center = $this->cached_centers[$i];
+            $rid = (int) $this->regions[$i] % self::PALETTE->size();
+            $st = (int) $this->states[$i];
+            $sc = (float) $this->cell_scales[$i];
+            $is_trampled = ($st === CellState::CROSS && (float) $this->cell_reveal_delay[$i] <= 0.0);
+            $is_rock = ($st === CellState::WRONG_CROSS);
+
+            if ($is_trampled || $is_rock) {
+                /** @var Color $pit_col */
+                $pit_col = $is_trampled ? $this->cached_pit_cols[$rid] : $this->cached_rock_pit_cols[$rid];
+                $c->draw_colored_polygon($this->cached_fill_polys[$i], $pit_col);
+                // Recessed inset lighting: dark shadow on upper edges, thin catch-light on lower edges
+                $c->draw_polyline($this->cached_bevel_top[$i], $pit_top_shadow, $bevel_w * 1.15, true);
+                $c->draw_polyline($this->cached_bevel_bot[$i], $pit_bot_light, 1.6, true);
+            } else {
+                $c->draw_colored_polygon($this->cached_fill_polys[$i], self::PALETTE[$rid]);
+                // Sunlit puffy raised bevel: bright top-left rim, warm shaded bottom-right rim
+                $c->draw_polyline($this->cached_bevel_top[$i], $this->cached_top_hi_cols[$rid], $bevel_w, true);
+                $c->draw_polyline($this->cached_bevel_bot[$i], $this->cached_bot_sh_cols[$rid], $bevel_w, true);
+            }
+
+            // Clean alternating 1-lane stripe wash when a direction guide button is toggled ON (no zigzag borders)
+            if ($this->active_guide_axis >= 0) {
+                /** @var Vector2i $v */
+                $v = $this->coords[$i];
+                $lane_val = ($this->active_guide_axis === 0) ? (int) $v->x : (($this->active_guide_axis === 1) ? (-(int) $v->x - (int) $v->y) : (int) $v->y);
+                if ((($lane_val + 100) % 2) === 0) {
+                    $c->draw_colored_polygon($this->cached_fill_polys[$i], $lane_light_tint);
+                } else {
+                    $c->draw_colored_polygon($this->cached_fill_polys[$i], $lane_dim_tint);
+                }
+            }
+
+            // Cell surface flora / obstacle (zero draw_set_transform!)
+            if ($is_rock) {
+                if ($this->wrong_flash_cell !== $i || $this->wrong_flash_timer <= 0.0) {
+                    $this->_draw_buried_rock($c, $center, $tile_diam * 0.28 * $sc);
+                }
+            } elseif ($is_trampled) {
+                $this->_draw_trampled_grass($c, $center, $tile_diam * 0.29 * $sc, $rid, $i);
+            } elseif ($st === CellState::EMPTY) {
+                $this->_draw_meadow_grass($c, $center, $tile_diam * 0.28 * $sc, $rid, $i);
+            }
+        }
+
+        // 2. Batched grid & region borders (3 single draw_multiline calls total!)
+        if (!$this->cached_inner_edges->is_empty()) {
+            $c->draw_multiline($this->cached_inner_edges, new Color(1.0, 1.0, 1.0, 0.36), 1.2, true);
+        }
+        if (!$this->cached_region_edges->is_empty()) {
+            $c->draw_multiline($this->cached_region_edges, new Color('#7A5D4D'), 2.6, true);
+        }
+        if (!$this->cached_outer_edges->is_empty()) {
+            $c->draw_multiline($this->cached_outer_edges, new Color('#8A6D5C'), 2.8, true);
+        }
+    }
+
+    /**
+     * Standing lush meadow grass (6 style/direction variants so close hues are doubly distinct)
+     */
+    private function _draw_meadow_grass(Control $c, Vector2 $center, float $rad, int $rid, int $seed_id): void
+    {
+        if ($rad <= 1.0) {
+            return;
+        }
+        $style = (int) self::GRASS_STYLE_BY_COLOR[$rid % self::GRASS_STYLE_BY_COLOR->size()];
+        /** @var Color $g_dark */
+        $g_dark = $this->cached_grass_dark_cols[$rid];
+        /** @var Color $g_hi */
+        $g_hi = $this->cached_grass_hi_cols[$rid];
+        $ox = (float) (($seed_id * 17) % 5 - 2) * 0.45;
+        $cx = $center->x + $ox;
+        $base_y = $center->y + $rad * 0.38;
+        $stroke_w = maxf(1.8, $rad * 0.22);
+
+        // Tiny grounded shadow line under the tuft
+        /** @var Color $sh_col */
+        $sh_col = new Color($g_dark->r, $g_dark->g, $g_dark->b, 0.18);
+        $c->draw_line(new Vector2($cx - $rad * 0.55, $base_y + 1.0), new Vector2($cx + $rad * 0.55, $base_y + 1.0), $sh_col, maxf(2.0, $rad * 0.24), true);
+
+        if ($style === 0) {
+            // Upright 3-blade tuft (\|/)
+            /** @var Vector2 $b_l */
+            $b_l = new Vector2($cx - $rad * 0.26, $base_y);
+            /** @var Vector2 $b_m */
+            $b_m = new Vector2($cx, $base_y);
+            /** @var Vector2 $b_r */
+            $b_r = new Vector2($cx + $rad * 0.26, $base_y);
+            $c->draw_line($b_l, new Vector2($cx - $rad * 0.56, $center->y - $rad * 0.42), $g_dark, $stroke_w, true);
+            $c->draw_line($b_m, new Vector2($cx, $center->y - $rad * 0.72), $g_dark, $stroke_w * 1.08, true);
+            $c->draw_line($b_r, new Vector2($cx + $rad * 0.56, $center->y - $rad * 0.42), $g_dark, $stroke_w, true);
+            $c->draw_circle(new Vector2($cx, $center->y - $rad * 0.68), $stroke_w * 0.42, $g_hi);
+        } elseif ($style === 1) {
+            // Leaning clearly RIGHT (///)
+            $x0 = $cx - $rad * 0.42;
+            $x1 = $cx - $rad * 0.08;
+            $x2 = $cx + $rad * 0.26;
+            $c->draw_line(new Vector2($x0, $base_y), new Vector2($x0 + $rad * 0.52, $center->y - $rad * 0.45), $g_dark, $stroke_w, true);
+            $c->draw_line(new Vector2($x1, $base_y), new Vector2($x1 + $rad * 0.62, $center->y - $rad * 0.66), $g_dark, $stroke_w * 1.05, true);
+            $c->draw_line(new Vector2($x2, $base_y), new Vector2($x2 + $rad * 0.48, $center->y - $rad * 0.36), $g_dark, $stroke_w, true);
+            $c->draw_circle(new Vector2($x1 + $rad * 0.58, $center->y - $rad * 0.62), $stroke_w * 0.40, $g_hi);
+        } elseif ($style === 2) {
+            // Leaning clearly LEFT (\\\)
+            $x0 = $cx + $rad * 0.42;
+            $x1 = $cx + $rad * 0.08;
+            $x2 = $cx - $rad * 0.26;
+            $c->draw_line(new Vector2($x0, $base_y), new Vector2($x0 - $rad * 0.52, $center->y - $rad * 0.45), $g_dark, $stroke_w, true);
+            $c->draw_line(new Vector2($x1, $base_y), new Vector2($x1 - $rad * 0.62, $center->y - $rad * 0.66), $g_dark, $stroke_w * 1.05, true);
+            $c->draw_line(new Vector2($x2, $base_y), new Vector2($x2 - $rad * 0.48, $center->y - $rad * 0.36), $g_dark, $stroke_w, true);
+            $c->draw_circle(new Vector2($x1 - $rad * 0.58, $center->y - $rad * 0.62), $stroke_w * 0.40, $g_hi);
+        } elseif ($style === 3) {
+            // Cute round 3-leaf clover silhouette (distinct from blade grass!)
+            $leaf_r = maxf(2.4, $rad * 0.31);
+            $c->draw_line(new Vector2($cx, $base_y), new Vector2($cx, $center->y - $rad * 0.18), $g_dark, $stroke_w, true);
+            /** @var Vector2 $l_top */
+            $l_top = new Vector2($cx, $center->y - $rad * 0.42);
+            /** @var Vector2 $l_left */
+            $l_left = new Vector2($cx - $rad * 0.34, $center->y - $rad * 0.14);
+            /** @var Vector2 $l_right */
+            $l_right = new Vector2($cx + $rad * 0.34, $center->y - $rad * 0.14);
+            $c->draw_circle($l_top, $leaf_r, $g_dark);
+            $c->draw_circle($l_left, $leaf_r, $g_dark);
+            $c->draw_circle($l_right, $leaf_r, $g_dark);
+            $c->draw_circle($l_top + new Vector2(-$leaf_r * 0.2, -$leaf_r * 0.2), $leaf_r * 0.36, $g_hi);
+            $c->draw_circle($l_left + new Vector2(-$leaf_r * 0.2, -$leaf_r * 0.2), $leaf_r * 0.30, $g_hi);
+        } elseif ($style === 4) {
+            // Wide V twin shoots + tiny center sprout
+            /** @var Vector2 $mid */
+            $mid = new Vector2($cx, $base_y);
+            $c->draw_line($mid, new Vector2($cx - $rad * 0.72, $center->y - $rad * 0.42), $g_dark, $stroke_w * 1.05, true);
+            $c->draw_line($mid, new Vector2($cx + $rad * 0.72, $center->y - $rad * 0.42), $g_dark, $stroke_w * 1.05, true);
+            $c->draw_line($mid, new Vector2($cx, $center->y - $rad * 0.28), $g_dark, $stroke_w * 0.9, true);
+            $c->draw_circle(new Vector2($cx - $rad * 0.68, $center->y - $rad * 0.40), $stroke_w * 0.40, $g_hi);
+            $c->draw_circle(new Vector2($cx + $rad * 0.68, $center->y - $rad * 0.40), $stroke_w * 0.40, $g_hi);
+        } else {
+            // Twin outward arching blades + seed dots
+            /** @var Vector2 $mid */
+            $mid = new Vector2($cx, $base_y);
+            /** @var Vector2 $lk */
+            $lk = new Vector2($cx - $rad * 0.38, $center->y - $rad * 0.32);
+            /** @var Vector2 $rk */
+            $rk = new Vector2($cx + $rad * 0.38, $center->y - $rad * 0.32);
+            $c->draw_line($mid, $lk, $g_dark, $stroke_w, true);
+            $c->draw_line($lk, new Vector2($cx - $rad * 0.72, $center->y - $rad * 0.14), $g_dark, $stroke_w * 0.9, true);
+            $c->draw_line($mid, $rk, $g_dark, $stroke_w, true);
+            $c->draw_line($rk, new Vector2($cx + $rad * 0.72, $center->y - $rad * 0.14), $g_dark, $stroke_w * 0.9, true);
+            $c->draw_circle(new Vector2($cx, $center->y - $rad * 0.48), maxf(1.8, $rad * 0.16), $g_hi);
+        }
+    }
+
+    /**
+     * Flattened, trampled grass inside recessed pit (clearly horizontal & squashed vs tall upright grass)
+     */
+    private function _draw_trampled_grass(Control $c, Vector2 $center, float $rad, int $rid, int $seed_id): void
+    {
+        if ($rad <= 1.0) {
+            return;
+        }
+        /** @var Color $tr_col */
+        $tr_col = $this->cached_trampled_cols[$rid];
+        /** @var Color $crease_col */
+        $crease_col = new Color(0.22, 0.16, 0.12, 0.24);
+        $flip = ($seed_id % 2 === 0) ? 1.0 : -1.0;
+        $w = maxf(1.8, $rad * 0.20);
+        $cy = $center->y + $rad * 0.12;
+
+        // Pressed flat footprint / earth crease in center
+        $c->draw_line(new Vector2($center->x - $rad * 0.65, $cy + $rad * 0.14), new Vector2($center->x + $rad * 0.65, $cy + $rad * 0.14), $crease_col, maxf(3.2, $rad * 0.34), true);
+
+        // Squashed grass blades splayed flat horizontally to left & right (zero vertical height!)
+        $c->draw_line(new Vector2($center->x - $rad * 0.12, $cy), new Vector2($center->x - $rad * 0.86, $cy + $rad * 0.10 * $flip), $tr_col, $w, true);
+        $c->draw_line(new Vector2($center->x - $rad * 0.08, $cy + $rad * 0.08), new Vector2($center->x - $rad * 0.74, $cy + $rad * 0.30), $tr_col, $w * 0.88, true);
+        $c->draw_line(new Vector2($center->x + $rad * 0.12, $cy), new Vector2($center->x + $rad * 0.86, $cy - $rad * 0.08 * $flip), $tr_col, $w, true);
+        $c->draw_line(new Vector2($center->x + $rad * 0.08, $cy + $rad * 0.08), new Vector2($center->x + $rad * 0.72, $cy + $rad * 0.28), $tr_col, $w * 0.88, true);
+
+        // Tiny flattened knot where the blades were stepped on
+        $c->draw_circle(new Vector2($center->x, $cy + $rad * 0.06), maxf(1.6, $rad * 0.14), $tr_col);
+    }
+
+    /**
+     * Buried boulder revealed on mistake (zero draw_set_transform)
+     */
+    private function _draw_buried_rock(Control $c, Vector2 $center, float $rad): void
+    {
+        if ($rad <= 0.5) {
+            return;
+        }
+        $c->draw_arc($center + new Vector2(0.0, $rad * 0.12), $rad * 1.12, 0.0, TAU, 20, new Color(0.88, 0.28, 0.26, 0.72), 2.4, true);
+
+        // Flat polygonal ground shadow
+        /** @var PackedVector2Array $sh_pts */
+        $sh_pts = new PackedVector2Array([
+            $center + new Vector2(-$rad * 0.95, $rad * 0.42),
+            $center + new Vector2(-$rad * 0.55, $rad * 0.74),
+            $center + new Vector2($rad * 0.55, $rad * 0.74),
+            $center + new Vector2($rad * 0.95, $rad * 0.42),
+            $center + new Vector2($rad * 0.55, $rad * 0.18),
+            $center + new Vector2(-$rad * 0.55, $rad * 0.18),
+        ]);
+        $c->draw_colored_polygon($sh_pts, new Color(0.22, 0.16, 0.13, 0.30));
+
+        /** @var PackedVector2Array $rock_pts */
+        $rock_pts = new PackedVector2Array([
+            $center + new Vector2(-$rad * 0.85, $rad * 0.28),
+            $center + new Vector2(-$rad * 0.72, -$rad * 0.42),
+            $center + new Vector2(-$rad * 0.15, -$rad * 0.78),
+            $center + new Vector2($rad * 0.58, -$rad * 0.54),
+            $center + new Vector2($rad * 0.88, $rad * 0.14),
+            $center + new Vector2($rad * 0.52, $rad * 0.58),
+            $center + new Vector2(-$rad * 0.48, $rad * 0.58),
+        ]);
+        $c->draw_colored_polygon($rock_pts, new Color('#7A706A'));
+
+        /** @var PackedVector2Array $hi_pts */
+        $hi_pts = new PackedVector2Array([
+            $center + new Vector2(-$rad * 0.62, -$rad * 0.30),
+            $center + new Vector2(-$rad * 0.14, -$rad * 0.64),
+            $center + new Vector2($rad * 0.38, -$rad * 0.44),
+            $center + new Vector2(-$rad * 0.08, -$rad * 0.12),
+        ]);
+        $c->draw_colored_polygon($hi_pts, new Color('#9D938C'));
+
+        /** @var PackedVector2Array $outline */
+        $outline = $rock_pts->duplicate();
+        $outline->append($rock_pts[0]);
+        $c->draw_polyline($outline, new Color('#4D443F'), 2.0, true);
+        $c->draw_line($center + new Vector2($rad * 0.05, -$rad * 0.20), $center + new Vector2($rad * 0.28, $rad * 0.08), new Color('#4D443F'), 1.6, true);
+        $c->draw_line($center + new Vector2($rad * 0.28, $rad * 0.08), $center + new Vector2($rad * 0.16, $rad * 0.28), new Color('#4D443F'), 1.6, true);
+    }
+
+    // =========================================================================
+    // LAYER B: DYNAMIC OVERLAY (Only living moles, active charge, particles, ripples!)
+    // =========================================================================
+    private function _draw_dynamic(Control $c): void
+    {
+        $this->dynamic_dirty = false;
+        if ($this->coords->is_empty()) {
+            return;
+        }
+
+        $h = $this->cached_hex_size;
+        $tile_diam = $h * self::SQRT3;
+
+        $charging_cid = -1;
+        $charge_progress = 0.0;
+        if (
+            $this->pointer_down && !$this->is_dragging && !$this->long_press_triggered
+            && $this->active_cell >= 0 && $this->press_elapsed >= self::LONG_PRESS_VISUAL_START
+            && (int) $this->states[$this->active_cell] !== CellState::WRONG_CROSS
+        ) {
+            $charging_cid = $this->active_cell;
+            $charge_progress = clampf(
+                ($this->press_elapsed - self::LONG_PRESS_VISUAL_START) / (self::LONG_PRESS_DURATION - self::LONG_PRESS_VISUAL_START),
+                0.0,
+                1.0
+            );
+        }
+
+        $charging_non_mole_cid = ($charging_cid >= 0 && (int) $this->states[$charging_cid] !== CellState::MOLE) ? $charging_cid : -1;
+
+        // 1. Conflict pulse overlays (only on conflicting cells)
+        for ($i = 0; $i < $this->coords->size(); $i++) {
+            if ($this->conflicts[$i]) {
+                $alpha = 0.25 + 0.22 * sin($this->pulse_time * 7.0);
+                /** @var PackedVector2Array $poly */
+                $poly = $this->cached_fill_polys[$i];
+                $c->draw_colored_polygon($poly, new Color(self::ERROR_COLOR->r, self::ERROR_COLOR->g, self::ERROR_COLOR->b, $alpha * 0.52));
+                /** @var PackedVector2Array $ring */
+                $ring = $poly->duplicate();
+                $ring->append($poly[0]);
+                $c->draw_polyline($ring, new Color(self::ERROR_COLOR->r, self::ERROR_COLOR->g, self::ERROR_COLOR->b, 0.92), 3.0, true);
+            }
+        }
+
+        // 2. Living moles (at most D <= 11 cells!)
+        for ($i = 0; $i < $this->coords->size(); $i++) {
+            if ((int) $this->states[$i] !== CellState::MOLE) {
+                continue;
+            }
+            /** @var Vector2 $center */
+            $center = $this->cached_centers[$i];
+            $sc = (float) $this->cell_scales[$i];
+            $is_charging_me = ($charging_cid === $i);
+            $reacts_to_charge = ($charging_non_mole_cid >= 0 && $this->_cells_share_constraint($i, $charging_non_mole_cid));
+            /** @var Texture2D $tex */
+            $tex = ($this->conflicts[$i] || $reacts_to_charge) ? $this->tex_mole_panic : $this->tex_mole_happy;
+
+            $jump_y = 0.0;
+            if ($this->win_wave_time >= 0.0) {
+                /** @var Vector2i $v */
+                $v = $this->coords[$i];
+                $wave_phase = $this->win_wave_time * 7.5 - (float) ((int) $v->x + $this->hex_radius) * 0.42 - (float) ((int) $v->y + $this->hex_radius) * 0.22;
+                if ($wave_phase > 0.0 && $wave_phase < PI) {
+                    $jump_y = -sin($wave_phase) * $tile_diam * 0.26;
+                }
+            }
+
+            $phase = $this->pulse_time * 2.6 + (float) $i * 1.37;
+            $breath = sin($phase) * 0.025;
+            $tilt_cycle = fmod($this->pulse_time * 0.55 + (float) $i * 0.71, 4.0);
+            $idle_rot = 0.0;
+            if ($tilt_cycle < 0.65) {
+                $idle_rot = sin($tilt_cycle / 0.65 * PI) * 0.095 * (($i % 2 === 0) ? 1.0 : -1.0);
+            }
+
+            /** @var Vector2 $shake_offset */
+            $shake_offset = Vector2::ZERO;
+            if ($is_charging_me) {
+                $shake_amp = 1.8 + $charge_progress * 3.2;
+                $shake_offset = new Vector2(sin($this->pulse_time * 55.0) * $shake_amp, cos($this->pulse_time * 47.0) * $shake_amp * 0.5);
+            } elseif ($reacts_to_charge) {
+                $shake_offset = new Vector2(sin($this->pulse_time * 48.0) * 2.4, 0.0);
+                $idle_rot = sin($this->pulse_time * 36.0) * 0.08;
+            }
+
+            $draw_sz = $tile_diam * 0.80 * $sc;
+            if ($is_charging_me) {
+                $draw_sz *= (1.0 - $charge_progress * 0.18);
+            }
+
+            // Cozy dark burrow rim under the mole
+            $b_y = $center->y + $tile_diam * 0.23;
+            $b_rx = $tile_diam * 0.31;
+            $b_ry = $tile_diam * 0.12;
+            /** @var PackedVector2Array $burrow_pts */
+            $burrow_pts = new PackedVector2Array([
+                new Vector2($center->x - $b_rx, $b_y),
+                new Vector2($center->x - $b_rx * 0.6, $b_y + $b_ry),
+                new Vector2($center->x + $b_rx * 0.6, $b_y + $b_ry),
+                new Vector2($center->x + $b_rx, $b_y),
+                new Vector2($center->x + $b_rx * 0.6, $b_y - $b_ry),
+                new Vector2($center->x - $b_rx * 0.6, $b_y - $b_ry),
+            ]);
+            $c->draw_colored_polygon($burrow_pts, new Color(0.24, 0.16, 0.11, 0.42));
+
+            /** @var Vector2 $draw_pos */
+            $draw_pos = $center + $shake_offset + new Vector2(0.0, $jump_y);
+            $c->draw_set_transform($draw_pos, $idle_rot, new Vector2(1.0 - $breath, 1.0 + $breath));
+            /** @var Rect2 $dst */
+            $dst = new Rect2(new Vector2(-$draw_sz * 0.5, -$draw_sz * 0.5), new Vector2($draw_sz, $draw_sz));
+            $c->draw_texture_rect($tex, $dst, false);
+            $c->draw_set_transform(Vector2::ZERO, 0.0, Vector2::ONE);
+        }
+
+        // 3. Wrong-mole flash (at most 1 cell)
+        if ($this->wrong_flash_cell >= 0 && $this->wrong_flash_timer > 0.0) {
+            /** @var Vector2 $wc */
+            $wc = $this->cached_centers[$this->wrong_flash_cell];
+            /** @var Vector2 $w_shake */
+            $w_shake = new Vector2(sin($this->pulse_time * 65.0) * 4.5, 0.0);
+            $w_sz = $tile_diam * 0.78;
+            /** @var Rect2 $dst */
+            $dst = new Rect2($wc + $w_shake - new Vector2($w_sz * 0.5, $w_sz * 0.5), new Vector2($w_sz, $w_sz));
+            $c->draw_texture_rect($this->tex_mole_panic, $dst, false);
+        }
+
+        // 4. Charging dirt mound & ring (at most 1 cell)
+        if ($charging_cid >= 0) {
+            /** @var Vector2 $cc */
+            $cc = $this->cached_centers[$charging_cid];
+            if ((int) $this->states[$charging_cid] !== CellState::MOLE && $this->tex_dirt_mound !== null) {
+                $shake_amp = 1.8 + $charge_progress * 3.2;
+                /** @var Vector2 $shake_offset */
+                $shake_offset = new Vector2(sin($this->pulse_time * 55.0) * $shake_amp, cos($this->pulse_time * 47.0) * $shake_amp * 0.5);
+                $mound_sz = $tile_diam * (0.42 + 0.38 * $charge_progress);
+                /** @var Rect2 $dst */
+                $dst = new Rect2($cc + $shake_offset - new Vector2($mound_sz * 0.5, $mound_sz * 0.45), new Vector2($mound_sz, $mound_sz));
+                $c->draw_texture_rect($this->tex_dirt_mound, $dst, false);
+            }
+            $ring_r = $tile_diam * 0.38;
+            $c->draw_arc($cc, $ring_r, -PI * 0.5, -PI * 0.5 + TAU * $charge_progress, 24, new Color(1, 1, 1, 0.94), 3.6, true);
+        }
+
+        // 5. Particles
+        foreach ($this->particles as $p_var) {
+            /** @var GDDictionary<string, mixed> $p */
+            $p = $p_var;
+            $alpha = clampf((float) $p['life'] / (float) $p['max_life'], 0.0, 1.0);
+            /** @var Color $col */
+            $col = $p['color'];
+            $col->a = $alpha;
+            if ((string) $p['type'] === 'dirt') {
+                $c->draw_circle($p['pos'], (float) $p['size'], $col);
+            } else {
+                $sz = (float) $p['size'];
+                /** @var Vector2 $pos */
+                $pos = $p['pos'];
+                $c->draw_set_transform($pos, (float) $p['rot'], Vector2::ONE);
+                $c->draw_rect(new Rect2(-$sz * 0.5, -$sz * 0.3, $sz, $sz * 0.6), $col);
+                $c->draw_set_transform(Vector2::ZERO, 0.0, Vector2::ONE);
+            }
+        }
+
+        // 6. Board flash & ripples
+        if ($this->board_flash_alpha > 0.0) {
+            $flash_sb = new StyleBoxFlat();
+            $flash_sb->bg_color = new Color(1.0, 1.0, 1.0, $this->board_flash_alpha);
+            $flash_sb->set_corner_radius_all(14);
+            $c->draw_style_box($flash_sb, new Rect2(Vector2::ZERO, $this->size));
+        }
+
+        $side = minf($this->size->x, $this->size->y);
+        foreach ($this->ripples as $rp_var) {
+            /** @var GDDictionary<string, mixed> $rp */
+            $rp = $rp_var;
+            $prog = clampf((float) $rp['t'] / (float) $rp['dur'], 0.0, 1.0);
+            $ease_out = 1.0 - pow(1.0 - $prog, 3.0);
+            $max_r = $side * 0.62;
+            $cur_r = $tile_diam * 0.35 + $max_r * $ease_out;
+            $alpha = (1.0 - $prog) * 0.85;
+            /** @var Color $rp_col */
+            $rp_col = $rp['color'];
+            $col = $rp_col->lightened(0.25);
+            $col->a = $alpha;
+            $c->draw_arc($rp['center'], $cur_r, 0.0, TAU, 40, $col, 6.0 * (1.0 - $prog * 0.5), true);
+            /** @var Color $white_ring */
+            $white_ring = new Color(1.0, 1.0, 1.0, $alpha * 0.9);
+            $c->draw_arc($rp['center'], $cur_r * 0.85, 0.0, TAU, 40, $white_ring, 3.0, true);
+        }
+    }
+}
