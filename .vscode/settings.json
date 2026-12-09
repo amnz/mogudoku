@@ -9,7 +9,7 @@
   ],
   "intelephense.environment.phpVersion": "8.6.0",
   "intelephense.environment.includePaths": [
-    "stubs"
+    "phun/stubs"
   ],
   "intelephense.files.maxSize": 5000000
 }
