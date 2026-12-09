@@ -2,20 +2,20 @@
 
 class BoardView extends Control
 {
-    #[Signal]
-    public function state_changed(GDArray $region_status): void {}
+    #[Signal('region_status: GDArray')]
+    public Signal $state_changed;
 
     #[Signal]
-    public function mistake_occurred(): void {}
+    public Signal $mistake_occurred;
+
+    #[Signal('region_id: int')]
+    public Signal $correct_mole_placed;
 
     #[Signal]
-    public function correct_mole_placed(int $region_id): void {}
+    public Signal $puzzle_solved;
 
-    #[Signal]
-    public function puzzle_solved(): void {}
-
-    #[Signal]
-    public function sfx_requested(string $sfx_name, float $pitch_jitter): void {}
+    #[Signal('sfx_name: string', 'pitch_jitter: float')]
+    public Signal $sfx_requested;
 
     /** @var GDArray<Color> */
     #[Init([

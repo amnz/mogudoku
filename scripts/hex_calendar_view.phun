@@ -2,11 +2,11 @@
 
 class HexCalendarView extends Control
 {
-    #[Signal]
-    public function day_selected(int $year, int $month, int $day): void {}
+    #[Signal('year: int', 'month: int', 'day: int')]
+    public Signal $day_selected;
 
-    #[Signal]
-    public function stamp_landed(int $year, int $month, int $day): void {}
+    #[Signal('year: int', 'month: int', 'day: int')]
+    public Signal $stamp_landed;
 
     /** @var GDArray<string> */
     public const array WEEKDAY_LABELS = ['日', '月', '火', '水', '木', '金', '土'];

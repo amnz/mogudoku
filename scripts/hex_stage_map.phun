@@ -2,8 +2,8 @@
 
 class HexStageMap extends Control
 {
-    #[Signal]
-    public function stage_selected(int $stage_id): void {}
+    #[Signal('stage_id: int')]
+    public Signal $stage_selected;
 
     public const float HEX_R = 56.0;
     public const float DX = 96.9948; // sqrt(3) * 56.0

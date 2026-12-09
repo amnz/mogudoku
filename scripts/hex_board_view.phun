@@ -2,26 +2,26 @@
 
 class HexBoardView extends Control
 {
-    #[Signal]
-    public function state_changed(GDArray $region_status): void {}
+    #[Signal('region_status: GDArray')]
+    public Signal $state_changed;
 
     #[Signal]
-    public function mistake_occurred(): void {}
+    public Signal $mistake_occurred;
+
+    #[Signal('region_id: int')]
+    public Signal $correct_mole_placed;
 
     #[Signal]
-    public function correct_mole_placed(int $region_id): void {}
+    public Signal $puzzle_solved;
 
-    #[Signal]
-    public function puzzle_solved(): void {}
+    #[Signal('axis_idx: int')]
+    public Signal $guide_axis_changed;
 
-    #[Signal]
-    public function guide_axis_changed(int $axis_idx): void {}
+    #[Signal('sfx_name: string', 'pitch_jitter: float')]
+    public Signal $sfx_requested;
 
-    #[Signal]
-    public function sfx_requested(string $sfx_name, float $pitch_jitter): void {}
-
-    #[Signal]
-    public function sfx_pitched_requested(string $sfx_name, float $pitch): void {}
+    #[Signal('sfx_name: string', 'pitch: float')]
+    public Signal $sfx_pitched_requested;
 
     // High-separation cozy meadow palette (keep in sync with HexBoardGenerator.PALETTE_REF)
     /** @var GDArray<Color> */

@@ -3,13 +3,13 @@
 class HexClusterPicker extends Control
 {
     #[Signal]
-    public function daily_selected(): void {}
+    public Signal $daily_selected;
 
     #[Signal]
-    public function stage_selected(): void {}
+    public Signal $stage_selected;
 
-    #[Signal]
-    public function size_selected(int $radius): void {}
+    #[Signal('radius: int')]
+    public Signal $size_selected;
 
     public const float DESIGN_W = 330.0;
     public const float DESIGN_H = 496.0;
