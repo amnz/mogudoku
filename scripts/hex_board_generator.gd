@@ -27,7 +27,7 @@ static func generate(radius: int, seed_val: int = 0) -> Dictionary:
 		if sol.is_empty():
 			continue
 		var sol_set: Dictionary[int, bool] = {}
-		for cid_var in sol:
+		for cid_var: int in sol:
 			sol_set[int(cid_var)] = true
 		var regions: Array[int] = _grow_regions(r_clamped, d, cell_count, sol, neighbors, rng)
 		if regions.is_empty():
@@ -50,7 +50,7 @@ static func generate(radius: int, seed_val: int = 0) -> Dictionary:
 					diff_cells.append(cid)
 			_shuffle_int_array(diff_cells, rng)
 			var repaired: bool = false
-			for cid_var in diff_cells:
+			for cid_var: int in diff_cells:
 				var cid: int = int(cid_var)
 				var old_rid: int = int(regions[cid])
 				var nb_rids: Array[int] = []
@@ -70,7 +70,7 @@ static func generate(radius: int, seed_val: int = 0) -> Dictionary:
 						alt_rids[regions[acid]] = true
 				var kill_rids: Array[int] = []
 				var other_rids: Array[int] = []
-				for rid_var in nb_rids:
+				for rid_var: int in nb_rids:
 					var rid: int = int(rid_var)
 					if alt_rids.has(rid):
 						kill_rids.append(rid)
@@ -144,7 +144,7 @@ static func _build_geometry(radius: int) -> Dictionary:
 		r_map[r].append(i)
 		s_map[s].append(i)
 		var nbs: Array[int] = []
-		for dir in HEX_DIRS:
+		for dir: Vector2i in HEX_DIRS:
 			var nv: Vector2i = v + dir
 			if coord_to_id.has(nv):
 				nbs.append(int(coord_to_id[nv]))
@@ -216,7 +216,7 @@ static func _place_moles_bt(depth: int, d: int, q_lines: Array, conflicts: Array
 				break
 	_shuffle_int_array(best_cands, rng)
 	used_line[best_li] = true
-	for cid_var in best_cands:
+	for cid_var: int in best_cands:
 		var cid: int = int(cid_var)
 		blocked[cid] += 1
 		for nb_var in conflicts[cid]:
@@ -366,7 +366,7 @@ static func _solve_mrv(depth: int, d: int, limit: int, reg_cells: Array, conflic
 			if min_len == 1:
 				break
 	used_reg[best_reg] = true
-	for cid_var in best_cands:
+	for cid_var: int in best_cands:
 		var cid: int = int(cid_var)
 		blocked[cid] += 1
 		for nb_var in conflicts[cid]:
@@ -519,7 +519,7 @@ static func _is_human_solvable(d: int, cell_count: int, regions: Array[int], con
 						if not union.has(li):
 							union.append(li)
 					if union.size() == 2:
-						for li_var in union:
+						for li_var: int in union:
 							var li: int = int(li_var)
 							for c_var in ax_lines[li]:
 								var cid: int = int(c_var)
@@ -538,10 +538,10 @@ static func _min_region_size(d: int, regions: Array[int]) -> int:
 	var counts: Array[int] = []
 	counts.resize(d)
 	counts.fill(0)
-	for rid_var in regions:
+	for rid_var: int in regions:
 		counts[int(rid_var)] += 1
 	var mn: int = 9999
-	for c_var in counts:
+	for c_var: int in counts:
 		var c: int = int(c_var)
 		if c < mn:
 			mn = c
@@ -627,7 +627,7 @@ static func _color_assignment_score(perm: Array[int], adj_pairs: Array[Vector2i]
 	var min_d: float = 999.0
 	var second_min_d: float = 999.0
 	var sum_inv: float = 0.0
-	for pair_var in adj_pairs:
+	for pair_var: Vector2i in adj_pairs:
 		var pair: Vector2i = pair_var
 		var ca: int = int(perm[pair.x])
 		var cb: int = int(perm[pair.y])

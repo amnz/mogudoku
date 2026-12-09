@@ -12,7 +12,7 @@ func _ready() -> void:
 	self.rng = RandomNumberGenerator.new()
 	self.rng.randomize()
 	var sfx_names: Array[String] = ["tap_cross", "erase_cross", "mole_pop", "mole_hide", "error", "undo", "ui_click", "clear"]
-	for sfx_name in sfx_names:
+	for sfx_name: String in sfx_names:
 		var path: String = "res://assets/sfx/%s.wav" % [sfx_name]
 		if ResourceLoader.exists(path):
 			self.streams[sfx_name] = load(path)

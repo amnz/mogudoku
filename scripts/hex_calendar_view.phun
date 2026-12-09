@@ -163,7 +163,7 @@ class HexCalendarView extends Control
                     $p['vel'] = $vel;
                     /** @var Vector2 $p_pos */
                     $p_pos = $p['pos'];
-                    $p['pos'] = $p_pos + $vel * $delta;
+                    $p['pos'] = $p_pos->add($vel->mul($delta));
                     $alive->append($p);
                 }
             }
@@ -228,7 +228,7 @@ class HexCalendarView extends Control
         $pts->resize(6);
         for ($i = 0; $i < 6; $i++) {
             $a = deg_to_rad(60.0 * (float) $i - 30.0);
-            $pts[$i] = $center + new Vector2(cos($a) * $rad, sin($a) * $rad);
+            $pts[$i] = $center->add(new Vector2(cos($a) * $rad, sin($a) * $rad));
         }
         return $pts;
     }
@@ -398,7 +398,7 @@ class HexCalendarView extends Control
                 }
 
                 $sc_r = $hex_r * $stamp_scale;
-                $this->_draw_stamped_mole_hex($c + new Vector2(0.0, $stamp_y_off), $sc_r, $this->stamp_target_day, $no_mis, $stamp_alpha, $f_extra);
+                $this->_draw_stamped_mole_hex($c->add(new Vector2(0.0, $stamp_y_off)), $sc_r, $this->stamp_target_day, $no_mis, $stamp_alpha, $f_extra);
             }
         } elseif ($this->stamp_show_callout && $this->stamp_target_day >= 1) {
             // Keep mole stamp proudly visible on the just-cleared date!
@@ -443,7 +443,7 @@ class HexCalendarView extends Control
         $is_today = $this->_is_today_day($d);
         $is_pressed = ($this->pressed_day === $d);
         /** @var Vector2 $p */
-        $p = $c + ($is_pressed ? new Vector2(0.0, 3.0) : Vector2::ZERO);
+        $p = $c->add($is_pressed ? new Vector2(0.0, 3.0) : Vector2::ZERO);
 
         if ($is_cleared) {
             /** @var Color $fill_col */
@@ -455,7 +455,7 @@ class HexCalendarView extends Control
             $stroke_col = $is_today ? new Color('#3898D8') : Color::WHITE;
             $sw = $is_today ? 3.2 : 2.2;
 
-            $lip = self::_pointy_hex($c + new Vector2(0.0, 4.0), $r - 1.8);
+            $lip = self::_pointy_hex($c->add(new Vector2(0.0, 4.0)), $r - 1.8);
             $this->draw_colored_polygon($lip, $lip_col);
             $pts = self::_pointy_hex($p, $r - 1.8);
             $this->draw_colored_polygon($pts, $fill_col);
@@ -492,7 +492,7 @@ class HexCalendarView extends Control
             $stroke_col = $is_today ? new Color('#3898D8') : new Color('#DDD0BF');
             $sw = $is_today ? 3.0 : 2.0;
 
-            $lip = self::_pointy_hex($c + new Vector2(0.0, 3.2), $r - 2.0);
+            $lip = self::_pointy_hex($c->add(new Vector2(0.0, 3.2)), $r - 2.0);
             $this->draw_colored_polygon($lip, $lip_col);
             $pts = self::_pointy_hex($p, $r - 2.0);
             $this->draw_colored_polygon($pts, $fill_col);
@@ -546,7 +546,7 @@ class HexCalendarView extends Control
         /** @var Color $ring_col */
         $ring_col = new Color('#FFD84D', $alpha);
 
-        $lip = self::_pointy_hex($c + new Vector2(0.0, 4.0), $r - 1.0);
+        $lip = self::_pointy_hex($c->add(new Vector2(0.0, 4.0)), $r - 1.0);
         $this->draw_colored_polygon($lip, $lip_col);
         $pts = self::_pointy_hex($c, $r - 1.0);
         $this->draw_colored_polygon($pts, $fill_col);

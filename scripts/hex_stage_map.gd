@@ -140,7 +140,7 @@ func _build_layout(stats_mgr: StatsManager) -> void:
 			var st_kind: String = "open"
 			var time_str: String = str(b["width_lbl"])
 			if stats_mgr != null and stats_mgr.is_stage_cleared(sid):
-				var rec = stats_mgr.get_stage_record(sid)
+				var rec: Dictionary = stats_mgr.get_stage_record(sid)
 				st_kind = "star" if bool(rec.get("no_mistake", false)) else "clear"
 				var bt: float = float(rec.get("best_time", -1.0))
 				time_str = _short_time(bt)
@@ -188,7 +188,7 @@ static func _short_time(sec: float) -> String:
 
 
 func _node_pos(row: float, col: float) -> Vector2:
-	var cx = self.size.x * 0.5
+	var cx: float = self.size.x * 0.5
 	return Vector2(cx + col * DX, self.top_pad + row * DY)
 
 
@@ -200,7 +200,7 @@ func get_biome_scroll_y(biome_idx: int) -> float:
 
 
 func get_stage_scroll_y(stage_id: int) -> float:
-	for n_var in self.nodes:
+	for n_var: Dictionary in self.nodes:
 		var n: Dictionary = n_var
 		if int(n["id"]) == stage_id:
 			var y: float = self.top_pad + float(n["row"]) * DY
@@ -228,7 +228,7 @@ static func _pointy_hex(center: Vector2, rad: float) -> PackedVector2Array:
 
 
 func _hit_test(pos: Vector2) -> int:
-	for n_var in self.nodes:
+	for n_var: Dictionary in self.nodes:
 		var n: Dictionary = n_var
 		var p: Vector2 = self._node_pos(float(n["row"]), float(n["col"]))
 		if pos.distance_squared_to(p) > HEX_R * HEX_R * 1.15:
@@ -306,7 +306,7 @@ func _draw_ambient_hexes() -> void:
 		var b: Dictionary = BIOMES[b_idx]
 		var bg_col: Color = b["bg_hex"]
 		var lip_col: Color = b["lip"]
-		for c_var in cols:
+		for c_var: float in cols:
 			var c: float = float(c_var)
 			if self.occupied_keys.has(_lattice_key(r, c)):
 				continue
@@ -333,7 +333,7 @@ func _draw_ambient_hexes() -> void:
 func _nearest_biome_for_row(r: int) -> int:
 	var best_idx: int = 0
 	var best_dist: int = 9999
-	for n_var in self.nodes:
+	for n_var: Dictionary in self.nodes:
 		var n: Dictionary = n_var
 		var d: int = absi(int(n["row"]) - r)
 		if d < best_dist:
@@ -358,7 +358,7 @@ func _draw_trails() -> void:
 			for s in range(0, (steps) + 1):
 				var t: float = float(s) / float(steps)
 				var u: float = 1.0 - t
-				curve_pts.append(u * u * pa + 2.0 * u * t * ctrl + t * t * pb)
+				curve_pts.append(pa * (u * u) + ctrl * (2.0 * u * t) + pb * (t * t))
 			self.draw_polyline(curve_pts, Color(1.0, 1.0, 1.0, 0.88), 16.0, true)
 			if is_done:
 				self.draw_polyline(curve_pts, Color("#62B886"), 8.0, true)
@@ -383,7 +383,7 @@ func _draw_trails() -> void:
 
 
 func _draw_stage_nodes(f_extra: Font, f_bold: Font) -> void:
-	for n_var in self.nodes:
+	for n_var: Dictionary in self.nodes:
 		var n: Dictionary = n_var
 		var sid: int = int(n["id"])
 		var b: Dictionary = BIOMES[int(n["biome_idx"])]
@@ -433,7 +433,7 @@ func _draw_stage_nodes(f_extra: Font, f_bold: Font) -> void:
 		var border: PackedVector2Array = pts.duplicate()
 		border.append(pts[0])
 		self.draw_polyline(border, stroke_col, stroke_w, true)
-		for pt in pts:
+		for pt: Vector2 in pts:
 			self.draw_circle(pt, stroke_w * 0.48, stroke_col)
 		if st == "star" or st == "clear":
 			var mk_str: String = "★" if st == "star" else "✓"
@@ -473,7 +473,7 @@ func _draw_edge_beads() -> void:
 func _draw_next_mole() -> void:
 	if self.tex_mole_happy == null or self.next_stage_id <= 0:
 		return
-	for n_var in self.nodes:
+	for n_var: Dictionary in self.nodes:
 		var n: Dictionary = n_var
 		if int(n["id"]) == self.next_stage_id:
 			var p: Vector2 = self._node_pos(float(n["row"]), float(n["col"]))
@@ -502,7 +502,7 @@ func _draw_future_node(f_extra: Font) -> void:
 
 
 func _draw_banners(f_extra: Font) -> void:
-	for bn_var in self.banners:
+	for bn_var: Dictionary in self.banners:
 		var bn: Dictionary = bn_var
 		var b: Dictionary = BIOMES[int(bn["biome_idx"])]
 		var y: float = self.top_pad + float(bn["row"]) * DY
@@ -511,7 +511,7 @@ func _draw_banners(f_extra: Font) -> void:
 		var tw: float = f_extra.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, sz).x
 		var bw: float = tw + 40.0
 		var bh: float = 38.0
-		var bx = self.size.x * 0.5 - bw * 0.5
+		var bx: float = self.size.x * 0.5 - bw * 0.5
 		var by: float = y - bh * 0.5
 		self._draw_pill(Rect2(bx, by + 4.0, bw, bh), Color(0.28, 0.18, 0.12, 0.17))
 		self._draw_pill(Rect2(bx - 3.0, by - 3.0, bw + 6.0, bh + 6.0), Color.WHITE)

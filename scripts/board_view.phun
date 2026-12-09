@@ -18,7 +18,7 @@ class BoardView extends Control
     public function sfx_requested(string $sfx_name, float $pitch_jitter): void {}
 
     /** @var GDArray<Color> */
-    public const array PALETTE = [
+    #[Init([
         new Color('#F6B6C0'), // Peach Pink
         new Color('#8ECAE6'), // Sky Blue
         new Color('#A7D7A2'), // Sage Green
@@ -29,10 +29,16 @@ class BoardView extends Control
         new Color('#9EB4EA'), // Periwinkle
         new Color('#EE9E9E'), // Coral Rose
         new Color('#CBD88C'), // Moss Olive
-    ];
+    ])]
+    public const array PALETTE = [];
 
-    public const Color ERROR_COLOR = new Color('#E55353');
-    public const Color WRONG_CROSS_COLOR = new Color('#E03E3E');
+    /** @var Color */
+    #[Init(new Color('#E55353'))]
+    public const ERROR_COLOR = null;
+
+    /** @var Color */
+    #[Init(new Color('#E03E3E'))]
+    public const WRONG_CROSS_COLOR = null;
     public const float LONG_PRESS_DURATION = 0.26;
     public const float LONG_PRESS_VISUAL_START = 0.06;
     public const float DRAG_THRESHOLD = 12.0;
@@ -44,6 +50,7 @@ class BoardView extends Control
     public int $board_size = 8;
     public GDArray|array $regions = [];
     public GDDictionary|array $solution_set = [];
+    /** @var GDArray<GDArray<CellState>> */
     public GDArray|array $states = [];
     public GDArray|array $conflicts = [];
     public GDArray|array $cell_scales = [];
@@ -57,15 +64,17 @@ class BoardView extends Control
 
     public bool $pointer_down = false;
     public Vector2 $pointer_start_pos = Vector2::ZERO;
-    public Vector2i $active_cell = new Vector2i(-1, -1);
+    #[Init(new Vector2i(-1, -1))]
+    public Vector2i $active_cell;
     public float $press_elapsed = 0.0;
     public bool $is_dragging = false;
-    public int $drag_target_state = CellState::CROSS;
+    public CellState $drag_target_state = CellState::CROSS;
     public bool $long_press_triggered = false;
     public GDArray|array $current_stroke_undo = [];
     public GDDictionary|array $stroke_visited = [];
 
-    public Vector2i $wrong_flash_cell = new Vector2i(-1, -1);
+    #[Init(new Vector2i(-1, -1))]
+    public Vector2i $wrong_flash_cell;
     public float $wrong_flash_timer = 0.0;
     public GDArray|array $particles = [];
     public GDArray|array $ripples = [];
@@ -153,7 +162,7 @@ class BoardView extends Control
         }
 
         if ($this->pointer_down && !$this->is_dragging && !$this->long_press_triggered && !$this->is_solved && !$this->is_input_locked) {
-            if ($this->active_cell->x >= 0 && (int) $this->states[$this->active_cell->x][$this->active_cell->y] !== CellState::WRONG_CROSS) {
+            if ($this->active_cell->x >= 0 && $this->states[$this->active_cell->x][$this->active_cell->y] !== CellState::WRONG_CROSS) {
                 $this->press_elapsed += $delta;
                 if ($this->press_elapsed >= self::LONG_PRESS_VISUAL_START) {
                     $needs_redraw = true;
@@ -200,7 +209,7 @@ class BoardView extends Control
                 $p['vel'] = $vel_v;
                 /** @var Vector2 $p_pos */
                 $p_pos = $p['pos'];
-                $p['pos'] = $p_pos + $vel_v * $delta;
+                $p['pos'] = $p_pos->add($vel_v->mul($delta));
                 $p['rot'] = (float) $p['rot'] + (float) $p['rot_speed'] * $delta;
             }
         }
@@ -281,7 +290,8 @@ class BoardView extends Control
             $dist = $mm->position->distance_to($this->pointer_start_pos);
             if (!$this->is_dragging && $dist >= self::DRAG_THRESHOLD) {
                 $this->is_dragging = true;
-                $start_state = (int) $this->states[$this->active_cell->x][$this->active_cell->y];
+                /** @var CellState $start_state */
+                $start_state = $this->states[$this->active_cell->x][$this->active_cell->y];
                 if ($start_state === CellState::CROSS) {
                     $this->drag_target_state = CellState::EMPTY;
                 } else {
@@ -302,7 +312,8 @@ class BoardView extends Control
 
     private function _trigger_tap(Vector2i $cell): void
     {
-        $cur = (int) $this->states[$cell->x][$cell->y];
+        /** @var CellState $cur */
+        $cur = $this->states[$cell->x][$cell->y];
         if ($cur === CellState::MOLE || $cur === CellState::WRONG_CROSS) {
             $this->cell_bounce_v[$cell->x][$cell->y] = 5.0;
             $this->sfx_requested->emit('ui_click', 0.05);
@@ -324,7 +335,8 @@ class BoardView extends Control
             return;
         }
         $this->stroke_visited[$cell] = true;
-        $cur = (int) $this->states[$cell->x][$cell->y];
+        /** @var CellState $cur */
+        $cur = $this->states[$cell->x][$cell->y];
         if ($cur === CellState::MOLE || $cur === CellState::WRONG_CROSS) {
             return;
         }
@@ -344,7 +356,8 @@ class BoardView extends Control
 
     private function _trigger_long_press(Vector2i $cell): void
     {
-        $cur = (int) $this->states[$cell->x][$cell->y];
+        /** @var CellState $cur */
+        $cur = $this->states[$cell->x][$cell->y];
         if ($cur === CellState::WRONG_CROSS) {
             return;
         }
@@ -389,7 +402,7 @@ class BoardView extends Control
                         if ($rr === $r && $cc === $c) {
                             continue;
                         }
-                        if ((int) $this->states[$rr][$cc] !== CellState::EMPTY) {
+                        if ($this->states[$rr][$cc] !== CellState::EMPTY) {
                             continue;
                         }
                         $same_line = ($rr === $r || $cc === $c);
@@ -408,7 +421,7 @@ class BoardView extends Control
 
         $this->undo_stack->append($changes);
         $had_new_conflict = $this->_update_conflicts();
-        if ((int) $this->states[$cell->x][$cell->y] === CellState::MOLE) {
+        if ($this->states[$cell->x][$cell->y] === CellState::MOLE) {
             if ($had_new_conflict) {
                 $this->mistake_occurred->emit();
                 $this->_vibrate(45);
@@ -437,10 +450,12 @@ class BoardView extends Control
             $item = $changes[$i];
             /** @var Vector2i $pos */
             $pos = $item['pos'];
-            if ((int) $this->states[$pos->x][$pos->y] === CellState::WRONG_CROSS) {
+            if ($this->states[$pos->x][$pos->y] === CellState::WRONG_CROSS) {
                 continue;
             }
-            $this->states[$pos->x][$pos->y] = (int) $item['prev'];
+            /** @var CellState $prev */
+            $prev = $item['prev'];
+            $this->states[$pos->x][$pos->y] = $prev;
             $this->cell_scales[$pos->x][$pos->y] = 0.8;
             $this->cell_bounce_v[$pos->x][$pos->y] = 5.0;
         }
@@ -460,7 +475,7 @@ class BoardView extends Control
         $changes = collect();
         for ($r = 0; $r < $this->board_size; $r++) {
             for ($c = 0; $c < $this->board_size; $c++) {
-                if ((int) $this->states[$r][$c] === CellState::CROSS) {
+                if ($this->states[$r][$c] === CellState::CROSS) {
                     $changes->append(dict(['pos' => new Vector2i($r, $c), 'prev' => CellState::CROSS]));
                     $this->states[$r][$c] = CellState::EMPTY;
                 }
@@ -499,7 +514,7 @@ class BoardView extends Control
         for ($r = 0; $r < $this->board_size; $r++) {
             for ($c = 0; $c < $this->board_size; $c++) {
                 $this->conflicts[$r][$c] = false;
-                if ((int) $this->states[$r][$c] === CellState::MOLE) {
+                if ($this->states[$r][$c] === CellState::MOLE) {
                     $moles->append(new Vector2i($r, $c));
                 }
             }
@@ -546,7 +561,7 @@ class BoardView extends Control
         $status->fill(0);
         for ($r = 0; $r < $this->board_size; $r++) {
             for ($c = 0; $c < $this->board_size; $c++) {
-                if ((int) $this->states[$r][$c] === CellState::MOLE) {
+                if ($this->states[$r][$c] === CellState::MOLE) {
                     $rid = (int) $this->regions[$r][$c];
                     if ((bool) $this->conflicts[$r][$c]) {
                         $status[$rid] = 2;
@@ -567,7 +582,7 @@ class BoardView extends Control
         $mole_count = 0;
         for ($r = 0; $r < $this->board_size; $r++) {
             for ($c = 0; $c < $this->board_size; $c++) {
-                if ((int) $this->states[$r][$c] === CellState::MOLE) {
+                if ($this->states[$r][$c] === CellState::MOLE) {
                     $mole_count += 1;
                 }
             }
@@ -595,7 +610,7 @@ class BoardView extends Control
         $cell_sz = $side / (float) $this->board_size;
         /** @var Vector2 $offset */
         $offset = new Vector2(($this->size->x - $side) * 0.5, ($this->size->y - $side) * 0.5);
-        return new Rect2($offset + new Vector2((float) $c * $cell_sz, (float) $r * $cell_sz), new Vector2($cell_sz, $cell_sz));
+        return new Rect2($offset->add(new Vector2((float) $c * $cell_sz, (float) $r * $cell_sz)), new Vector2($cell_sz, $cell_sz));
     }
 
     private function _pos_to_cell(Vector2 $pos): Vector2i
@@ -604,7 +619,7 @@ class BoardView extends Control
         /** @var Vector2 $offset */
         $offset = new Vector2(($this->size->x - $side) * 0.5, ($this->size->y - $side) * 0.5);
         /** @var Vector2 $local */
-        $local = $pos - $offset;
+        $local = $pos->sub($offset);
         if ($local->x < 0 || $local->y < 0 || $local->x >= $side || $local->y >= $side) {
             return new Vector2i(-1, -1);
         }
@@ -618,7 +633,7 @@ class BoardView extends Control
     {
         $rect = $this->_get_cell_rect((int) $cell->x, (int) $cell->y);
         /** @var Vector2 $center */
-        $center = $rect->get_center() + new Vector2(0, $rect->size->y * 0.12);
+        $center = $rect->get_center()->add(new Vector2(0, $rect->size->y * 0.12));
         $rng = new RandomNumberGenerator();
         $rng->randomize();
         /** @var GDArray<Color> $dirt_cols */
@@ -628,7 +643,7 @@ class BoardView extends Control
             $spd = $rng->randf_range(75.0, 190.0);
             $this->particles->append(dict([
                 'type' => 'dirt',
-                'pos' => $center + new Vector2($rng->randf_range(-10.0, 10.0), $rng->randf_range(-4.0, 6.0)),
+                'pos' => $center->add(new Vector2($rng->randf_range(-10.0, 10.0), $rng->randf_range(-4.0, 6.0))),
                 'vel' => new Vector2(cos($angle) * $spd, sin($angle) * $spd),
                 'gravity' => 520.0,
                 'size' => $rng->randf_range(3.5, 7.0),
@@ -704,7 +719,8 @@ class BoardView extends Control
             for ($c = 0; $c < $this->board_size; $c++) {
                 $rect = $this->_get_cell_rect($r, $c);
                 $center = $rect->get_center();
-                $st = (int) $this->states[$r][$c];
+                /** @var CellState $st */
+                $st = $this->states[$r][$c];
                 $sc = (float) $this->cell_scales[$r][$c];
 
                 $is_charging = (
@@ -730,7 +746,7 @@ class BoardView extends Control
                     $w_shake = new Vector2(sin($this->pulse_time * 65.0) * 5.0, 0.0);
                     $w_sz = $cell_sz * 0.85;
                     /** @var Rect2 $dst */
-                    $dst = new Rect2($center + $w_shake - new Vector2($w_sz * 0.5, $w_sz * 0.5), new Vector2($w_sz, $w_sz));
+                    $dst = new Rect2($center->add($w_shake)->sub(new Vector2($w_sz * 0.5, $w_sz * 0.5)), new Vector2($w_sz, $w_sz));
                     $this->draw_texture_rect($this->tex_mole_panic, $dst, false);
                 } elseif ($st === CellState::WRONG_CROSS) {
                     $this->_draw_cozy_cross($center, $cell_sz * 0.25 * $sc, true);
@@ -751,12 +767,12 @@ class BoardView extends Control
                         $draw_sz *= (1.0 - $progress * 0.18);
                     }
                     /** @var Rect2 $dst */
-                    $dst = new Rect2($center + $shake_offset + new Vector2(-$draw_sz * 0.5, -$draw_sz * 0.5 + $jump_y), new Vector2($draw_sz, $draw_sz));
+                    $dst = new Rect2($center->add($shake_offset)->add(new Vector2(-$draw_sz * 0.5, -$draw_sz * 0.5 + $jump_y)), new Vector2($draw_sz, $draw_sz));
                     $this->draw_texture_rect($tex, $dst, false);
                 } elseif ($is_charging && $this->tex_dirt_mound !== null) {
                     $mound_sz = $cell_sz * (0.45 + 0.42 * $progress);
                     /** @var Rect2 $dst */
-                    $dst = new Rect2($center + $shake_offset - new Vector2($mound_sz * 0.5, $mound_sz * 0.45), new Vector2($mound_sz, $mound_sz));
+                    $dst = new Rect2($center->add($shake_offset)->sub(new Vector2($mound_sz * 0.5, $mound_sz * 0.45)), new Vector2($mound_sz, $mound_sz));
                     $this->draw_texture_rect($this->tex_dirt_mound, $dst, false);
                 }
 
@@ -832,16 +848,16 @@ class BoardView extends Control
             $halo_w = $w + 4.5;
             /** @var Color $halo_col */
             $halo_col = new Color(1.0, 1.0, 1.0, 0.92);
-            $this->draw_line($center + $d1, $center + $d2, $halo_col, $halo_w, true);
-            $this->draw_line($center + $d3, $center + $d4, $halo_col, $halo_w, true);
+            $this->draw_line($center->add($d1), $center->add($d2), $halo_col, $halo_w, true);
+            $this->draw_line($center->add($d3), $center->add($d4), $halo_col, $halo_w, true);
             foreach ([$d1, $d2, $d3, $d4] as $pt) {
-                $this->draw_circle($center + $pt, $halo_w * 0.5, $halo_col);
+                $this->draw_circle($center->add($pt), $halo_w * 0.5, $halo_col);
             }
 
-            $this->draw_line($center + $d1, $center + $d2, self::WRONG_CROSS_COLOR, $w, true);
-            $this->draw_line($center + $d3, $center + $d4, self::WRONG_CROSS_COLOR, $w, true);
+            $this->draw_line($center->add($d1), $center->add($d2), self::WRONG_CROSS_COLOR, $w, true);
+            $this->draw_line($center->add($d3), $center->add($d4), self::WRONG_CROSS_COLOR, $w, true);
             foreach ([$d1, $d2, $d3, $d4] as $pt) {
-                $this->draw_circle($center + $pt, $w * 0.5, self::WRONG_CROSS_COLOR);
+                $this->draw_circle($center->add($pt), $w * 0.5, self::WRONG_CROSS_COLOR);
             }
         } else {
             /** @var Color $shadow_col */
@@ -850,12 +866,12 @@ class BoardView extends Control
             $white_col = new Color(1.0, 1.0, 1.0, 0.94);
             /** @var Vector2 $sh */
             $sh = new Vector2(0, 2.0);
-            $this->draw_line($center + $d1 + $sh, $center + $d2 + $sh, $shadow_col, $w, true);
-            $this->draw_line($center + $d3 + $sh, $center + $d4 + $sh, $shadow_col, $w, true);
-            $this->draw_line($center + $d1, $center + $d2, $white_col, $w, true);
-            $this->draw_line($center + $d3, $center + $d4, $white_col, $w, true);
+            $this->draw_line($center->add($d1)->add($sh), $center->add($d2)->add($sh), $shadow_col, $w, true);
+            $this->draw_line($center->add($d3)->add($sh), $center->add($d4)->add($sh), $shadow_col, $w, true);
+            $this->draw_line($center->add($d1), $center->add($d2), $white_col, $w, true);
+            $this->draw_line($center->add($d3), $center->add($d4), $white_col, $w, true);
             foreach ([$d1, $d2, $d3, $d4] as $pt) {
-                $this->draw_circle($center + $pt, $w * 0.5, $white_col);
+                $this->draw_circle($center->add($pt), $w * 0.5, $white_col);
             }
         }
     }

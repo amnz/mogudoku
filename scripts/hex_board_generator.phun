@@ -3,18 +3,19 @@
 class HexBoardGenerator extends RefCounted
 {
     /** @var GDArray<Vector2i> */
-    public const array HEX_DIRS = [
+    #[Init([
         new Vector2i(1, 0),
         new Vector2i(-1, 0),
         new Vector2i(0, 1),
         new Vector2i(0, -1),
         new Vector2i(1, -1),
         new Vector2i(-1, 1),
-    ];
+    ])]
+    public const array HEX_DIRS = [];
 
     // Keep in sync with HexBoardView.PALETTE for perceptual color-distance optimization
     /** @var GDArray<Color> */
-    public const array PALETTE_REF = [
+    #[Init([
         new Color('#F5A3B7'), // 0: Sakura Pink
         new Color('#7DC4E8'), // 1: Sky Blue
         new Color('#8FD18E'), // 2: Fresh Meadow Green
@@ -26,7 +27,8 @@ class HexBoardGenerator extends RefCounted
         new Color('#E67E7E'), // 8: Terracotta Coral Red
         new Color('#C9D977'), // 9: Lime Moss
         new Color('#D6B494'), // 10: Warm Biscuit Sand
-    ];
+    ])]
+    public const array PALETTE_REF = [];
 
     /**
      * Generates a valid regular-hexagon 3-axis Mogudoku puzzle of radius R
@@ -270,7 +272,7 @@ class HexBoardGenerator extends RefCounted
             foreach (self::HEX_DIRS as $dir) {
                 /** @var Vector2i $dir */
                 /** @var Vector2i $nv */
-                $nv = $v + $dir;
+                $nv = $v->add($dir);
                 if ($coord_to_id->has($nv)) {
                     $nbs->append((int) $coord_to_id[$nv]);
                 }

@@ -25,7 +25,7 @@ class HexBoardView extends Control
 
     // High-separation cozy meadow palette (keep in sync with HexBoardGenerator.PALETTE_REF)
     /** @var GDArray<Color> */
-    public const array PALETTE = [
+    #[Init([
         new Color('#F5A3B7'), // 0: Sakura Pink
         new Color('#7DC4E8'), // 1: Sky Blue
         new Color('#8FD18E'), // 2: Fresh Meadow Green
@@ -37,7 +37,8 @@ class HexBoardView extends Control
         new Color('#E67E7E'), // 8: Terracotta Coral Red
         new Color('#C9D977'), // 9: Lime Moss
         new Color('#D6B494'), // 10: Warm Biscuit Sand
-    ];
+    ])]
+    public const array PALETTE = [];
 
     // Grass growth direction / silhouette per palette index so close hues remain doubly distinct:
     // 0 = upright tuft (\|/), 1 = lean right (///), 2 = lean left (\\\),
@@ -63,10 +64,21 @@ class HexBoardView extends Control
         0.96, 1.02, 1.08, 1.15, 1.22, 1.30, 1.38, 1.47, 1.56, 1.65,
     ];
 
-    public const Color ERROR_COLOR = new Color('#E55353');
-    public const Color GUIDE_BTN_BG = new Color('#FFFFFF');
-    public const Color GUIDE_BTN_ACTIVE = new Color('#5A9E8F');
-    public const Color GUIDE_ICON_DARK = new Color('#4A352B');
+    /** @var Color */
+    #[Init(new Color('#E55353'))]
+    public const ERROR_COLOR = null;
+
+    /** @var Color */
+    #[Init(new Color('#FFFFFF'))]
+    public const GUIDE_BTN_BG = null;
+
+    /** @var Color */
+    #[Init(new Color('#5A9E8F'))]
+    public const GUIDE_BTN_ACTIVE = null;
+
+    /** @var Color */
+    #[Init(new Color('#4A352B'))]
+    public const GUIDE_ICON_DARK = null;
     public const float LONG_PRESS_DURATION = 0.26;
     public const float LONG_PRESS_VISUAL_START = 0.06;
     public const float DRAG_THRESHOLD = 12.0;
@@ -74,24 +86,26 @@ class HexBoardView extends Control
 
     // Precomputed unit pointy-top hex vertices (angles -30, 30, 90, 150, 210, 270 deg)
     /** @var GDArray<Vector2> */
-    public const array UNIT_HEX = [
+    #[Init([
         new Vector2(0.8660254038, -0.5),
         new Vector2(0.8660254038, 0.5),
         new Vector2(0.0, 1.0),
         new Vector2(-0.8660254038, 0.5),
         new Vector2(-0.8660254038, -0.5),
         new Vector2(0.0, -1.0),
-    ];
+    ])]
+    public const array UNIT_HEX = [];
 
     /** @var GDArray<Vector2i> */
-    public const array HEX_DIRS = [
+    #[Init([
         new Vector2i(1, 0),   // edge 0 (east)         -> vertices 0..1
         new Vector2i(0, 1),   // edge 1 (bottom-right) -> vertices 1..2
         new Vector2i(-1, 1),  // edge 2 (bottom-left)  -> vertices 2..3
         new Vector2i(-1, 0),  // edge 3 (west)         -> vertices 3..4
         new Vector2i(0, -1),  // edge 4 (top-left)     -> vertices 4..5
         new Vector2i(1, -1),  // edge 5 (top-right)    -> vertices 5..0
-    ];
+    ])]
+    public const array HEX_DIRS = [];
 
     public ?Texture2D $tex_mole_happy = null;
     public ?Texture2D $tex_mole_panic = null;
@@ -112,7 +126,7 @@ class HexBoardView extends Control
     public GDArray|array $regions = [];
     public GDDictionary|array $solution_set = [];
 
-    /** @var GDArray<int> */
+    /** @var GDArray<CellState> */
     public GDArray|array $states = [];
 
     /** @var GDArray<bool> */
@@ -131,7 +145,8 @@ class HexBoardView extends Control
     // Geometry cache (rebuilt only on setup_board / resize -> zero trig/dict work per frame!)
     public float $cached_hex_size = 24.0;
     public Vector2 $cached_origin = Vector2::ZERO;
-    public PackedVector2Array $cached_centers = new PackedVector2Array();
+    #[Init(new PackedVector2Array())]
+    public PackedVector2Array $cached_centers;
 
     /** @var GDArray<PackedVector2Array> */
     public GDArray|array $cached_fill_polys = [];
@@ -144,11 +159,16 @@ class HexBoardView extends Control
 
     /** @var GDArray<PackedVector2Array> */
     public GDArray|array $cached_lip_polys = [];
-    public PackedInt32Array $cached_lip_rids = new PackedInt32Array();
-    public PackedVector2Array $cached_inner_edges = new PackedVector2Array();
-    public PackedVector2Array $cached_region_edges = new PackedVector2Array();
-    public PackedVector2Array $cached_outer_edges = new PackedVector2Array();
-    public GDArray|array $cached_axis_rails = [new PackedVector2Array(), new PackedVector2Array(), new PackedVector2Array()];
+    #[Init(new PackedInt32Array())]
+    public PackedInt32Array $cached_lip_rids;
+    #[Init(new PackedVector2Array())]
+    public PackedVector2Array $cached_inner_edges;
+    #[Init(new PackedVector2Array())]
+    public PackedVector2Array $cached_region_edges;
+    #[Init(new PackedVector2Array())]
+    public PackedVector2Array $cached_outer_edges;
+    #[Init([new PackedVector2Array(), new PackedVector2Array(), new PackedVector2Array()])]
+    public GDArray|array $cached_axis_rails = [];
 
     /** @var GDArray<Color> */
     public GDArray|array $cached_top_hi_cols = [];
@@ -188,7 +208,7 @@ class HexBoardView extends Control
     public int $active_cell = -1;
     public float $press_elapsed = 0.0;
     public bool $is_dragging = false;
-    public int $drag_target_state = CellState::CROSS;
+    public CellState $drag_target_state = CellState::CROSS;
     public bool $long_press_triggered = false;
     public GDArray|array $current_stroke_undo = [];
     public GDDictionary|array $stroke_visited = [];
@@ -287,7 +307,7 @@ class HexBoardView extends Control
     public static function draw_guide_arrow_icon(Control $ctrl, int $axis_idx, bool $is_active): void
     {
         /** @var Vector2 $c */
-        $c = $ctrl->size * 0.5;
+        $c = $ctrl->size->mul(0.5);
         /** @var Color $col */
         $col = $is_active ? Color::WHITE : self::GUIDE_ICON_DARK;
         /** @var Vector2 $dir */
@@ -307,26 +327,26 @@ class HexBoardView extends Control
         $perp = new Vector2(-$dir->y, $dir->x);
         $half_len = 9.5;
         /** @var Vector2 $p_start */
-        $p_start = $c - $dir * $half_len;
+        $p_start = $c->sub($dir->mul($half_len));
         /** @var Vector2 $p_end */
-        $p_end = $c + $dir * $half_len;
+        $p_end = $c->add($dir->mul($half_len));
         $ctrl->draw_line($p_start, $p_end, $col, 2.6, true);
 
         $head_len = 5.4;
         $wing = 4.4;
-        $ctrl->draw_line($p_end, $p_end - $dir * $head_len + $perp * $wing, $col, 2.4, true);
-        $ctrl->draw_line($p_end, $p_end - $dir * $head_len - $perp * $wing, $col, 2.4, true);
+        $ctrl->draw_line($p_end, $p_end->sub($dir->mul($head_len))->add($perp->mul($wing)), $col, 2.4, true);
+        $ctrl->draw_line($p_end, $p_end->sub($dir->mul($head_len))->sub($perp->mul($wing)), $col, 2.4, true);
         if ($axis_idx === 2) {
-            $ctrl->draw_line($p_start, $p_start + $dir * $head_len + $perp * $wing, $col, 2.4, true);
-            $ctrl->draw_line($p_start, $p_start + $dir * $head_len - $perp * $wing, $col, 2.4, true);
+            $ctrl->draw_line($p_start, $p_start->add($dir->mul($head_len))->add($perp->mul($wing)), $col, 2.4, true);
+            $ctrl->draw_line($p_start, $p_start->add($dir->mul($head_len))->sub($perp->mul($wing)), $col, 2.4, true);
         }
 
         /** @var Color $rail_col */
         $rail_col = new Color($col->r, $col->g, $col->b, 0.45);
         $rail_off = 7.2;
         $rail_half = 6.2;
-        $ctrl->draw_line($c + $perp * $rail_off - $dir * $rail_half, $c + $perp * $rail_off + $dir * $rail_half, $rail_col, 1.6, true);
-        $ctrl->draw_line($c - $perp * $rail_off - $dir * $rail_half, $c - $perp * $rail_off + $dir * $rail_half, $rail_col, 1.6, true);
+        $ctrl->draw_line($c->add($perp->mul($rail_off))->sub($dir->mul($rail_half)), $c->add($perp->mul($rail_off))->add($dir->mul($rail_half)), $rail_col, 1.6, true);
+        $ctrl->draw_line($c->sub($perp->mul($rail_off))->sub($dir->mul($rail_half)), $c->sub($perp->mul($rail_off))->add($dir->mul($rail_half)), $rail_col, 1.6, true);
     }
 
     public function setup_board(GDDictionary $puzzle): void
@@ -452,7 +472,7 @@ class HexBoardView extends Control
                 $this->cell_reveal_delay[$i] = (float) $this->cell_reveal_delay[$i] - $delta;
                 if ((float) $this->cell_reveal_delay[$i] <= 0.0) {
                     $this->cell_reveal_delay[$i] = 0.0;
-                    if ((int) $this->states[$i] === CellState::CROSS) {
+                    if ($this->states[$i] === CellState::CROSS) {
                         $this->cell_scales[$i] = 0.35;
                         $this->cell_bounce_v[$i] = 11.5;
                         $this->_spawn_grass_puff($i, 3);
@@ -476,7 +496,7 @@ class HexBoardView extends Control
         }
 
         if ($this->pointer_down && !$this->is_dragging && !$this->long_press_triggered && !$this->is_solved && !$this->is_input_locked) {
-            if ($this->active_cell >= 0 && (int) $this->states[$this->active_cell] !== CellState::WRONG_CROSS) {
+            if ($this->active_cell >= 0 && $this->states[$this->active_cell] !== CellState::WRONG_CROSS) {
                 $this->press_elapsed += $delta;
                 if ($this->press_elapsed >= self::LONG_PRESS_VISUAL_START) {
                     $need_dynamic = true;
@@ -499,7 +519,7 @@ class HexBoardView extends Control
                 $sc += $vel * $delta;
                 $this->cell_scales[$i] = $sc;
                 $this->cell_bounce_v[$i] = $vel;
-                if ((int) $this->states[$i] === CellState::MOLE) {
+                if ($this->states[$i] === CellState::MOLE) {
                     $need_dynamic = true;
                 } else {
                     $need_terrain = true;
@@ -526,7 +546,7 @@ class HexBoardView extends Control
                 $p['vel'] = $vel_v;
                 /** @var Vector2 $p_pos */
                 $p_pos = $p['pos'];
-                $p['pos'] = $p_pos + $vel_v * $delta;
+                $p['pos'] = $p_pos->add($vel_v->mul($delta));
                 $p['rot'] = (float) $p['rot'] + (float) $p['rot_speed'] * $delta;
             }
         }
@@ -619,7 +639,8 @@ class HexBoardView extends Control
                 $dist = $mm->position->distance_to($this->pointer_start_pos);
                 if (!$this->is_dragging && $dist >= self::DRAG_THRESHOLD) {
                     $this->is_dragging = true;
-                    $start_state = (int) $this->states[$this->active_cell];
+                    /** @var CellState $start_state */
+                    $start_state = $this->states[$this->active_cell];
                     if ($start_state === CellState::CROSS) {
                         $this->drag_target_state = CellState::EMPTY;
                     } else {
@@ -640,7 +661,8 @@ class HexBoardView extends Control
 
     private function _trigger_tap(int $cid): void
     {
-        $cur = (int) $this->states[$cid];
+        /** @var CellState $cur */
+        $cur = $this->states[$cid];
         if ($cur === CellState::MOLE || $cur === CellState::WRONG_CROSS) {
             $this->cell_bounce_v[$cid] = 6.5;
             $this->sfx_requested->emit('ui_click', 0.05);
@@ -687,7 +709,8 @@ class HexBoardView extends Control
             return;
         }
         $this->stroke_visited[$cid] = true;
-        $cur = (int) $this->states[$cid];
+        /** @var CellState $cur */
+        $cur = $this->states[$cid];
         if ($cur === CellState::MOLE || $cur === CellState::WRONG_CROSS) {
             return;
         }
@@ -713,7 +736,8 @@ class HexBoardView extends Control
 
     private function _trigger_long_press(int $cid): void
     {
-        $cur = (int) $this->states[$cid];
+        /** @var CellState $cur */
+        $cur = $this->states[$cid];
         if ($cur === CellState::WRONG_CROSS) {
             return;
         }
@@ -762,7 +786,7 @@ class HexBoardView extends Control
                 /** @var GDDictionary $scheduled_dists */
                 $scheduled_dists = dict();
                 for ($i = 0; $i < $this->coords->size(); $i++) {
-                    if ($i === $cid || (int) $this->states[$i] !== CellState::EMPTY) {
+                    if ($i === $cid || $this->states[$i] !== CellState::EMPTY) {
                         continue;
                     }
                     /** @var Vector2i $v2 */
@@ -791,7 +815,7 @@ class HexBoardView extends Control
 
         $this->undo_stack->append($changes);
         $had_new_conflict = $this->_update_conflicts();
-        if ((int) $this->states[$cid] === CellState::MOLE) {
+        if ($this->states[$cid] === CellState::MOLE) {
             if ($had_new_conflict) {
                 $this->mistake_occurred->emit();
                 $this->_vibrate(48, 240);
@@ -820,10 +844,12 @@ class HexBoardView extends Control
             /** @var GDDictionary<string, mixed> $item */
             $item = $changes[$i];
             $cid = (int) $item['cid'];
-            if ((int) $this->states[$cid] === CellState::WRONG_CROSS) {
+            if ($this->states[$cid] === CellState::WRONG_CROSS) {
                 continue;
             }
-            $this->states[$cid] = (int) $item['prev'];
+            /** @var CellState $prev */
+            $prev = $item['prev'];
+            $this->states[$cid] = $prev;
             $this->cell_reveal_delay[$cid] = 0.0;
             $this->cell_scales[$cid] = 0.8;
             $this->cell_bounce_v[$cid] = 5.0;
@@ -843,7 +869,7 @@ class HexBoardView extends Control
         /** @var GDArray $changes */
         $changes = collect();
         for ($i = 0; $i < $this->coords->size(); $i++) {
-            if ((int) $this->states[$i] === CellState::CROSS) {
+            if ($this->states[$i] === CellState::CROSS) {
                 $changes->append(dict(['cid' => $i, 'prev' => CellState::CROSS]));
                 $this->states[$i] = CellState::EMPTY;
                 $this->cell_reveal_delay[$i] = 0.0;
@@ -871,7 +897,7 @@ class HexBoardView extends Control
         $moles = collect();
         for ($i = 0; $i < $this->coords->size(); $i++) {
             $this->conflicts[$i] = false;
-            if ((int) $this->states[$i] === CellState::MOLE) {
+            if ($this->states[$i] === CellState::MOLE) {
                 $moles->append($i);
             }
         }
@@ -918,7 +944,7 @@ class HexBoardView extends Control
     private function _has_any_mole(): bool
     {
         foreach ($this->states as $st) {
-            if ((int) $st === CellState::MOLE) {
+            if ($st === CellState::MOLE) {
                 return true;
             }
         }
@@ -932,7 +958,7 @@ class HexBoardView extends Control
         $status->resize($this->num_moles);
         $status->fill(0);
         for ($i = 0; $i < $this->coords->size(); $i++) {
-            if ((int) $this->states[$i] === CellState::MOLE) {
+            if ($this->states[$i] === CellState::MOLE) {
                 $rid = (int) $this->regions[$i];
                 if ($this->conflicts[$i]) {
                     $status[$rid] = 2;
@@ -951,7 +977,7 @@ class HexBoardView extends Control
         }
         $mole_count = 0;
         foreach ($this->states as $st) {
-            if ((int) $st === CellState::MOLE) {
+            if ($st === CellState::MOLE) {
                 $mole_count += 1;
             }
         }
@@ -988,7 +1014,7 @@ class HexBoardView extends Control
         $by_w = $avail_w / (self::SQRT3 * $d);
         $by_h = $avail_h / (float) (3 * $this->hex_radius + 2);
         $this->cached_hex_size = minf($by_w, $by_h);
-        $this->cached_origin = $this->size * 0.5;
+        $this->cached_origin = $this->size->mul(0.5);
 
         $h = $this->cached_hex_size;
         $fill_rad = $h + 0.45;
@@ -1028,39 +1054,39 @@ class HexBoardView extends Control
             $fp = new PackedVector2Array();
             $fp->resize(6);
             for ($k = 0; $k < 6; $k++) {
-                $fp[$k] = $center + self::UNIT_HEX[$k] * $fill_rad;
+                $fp[$k] = $center->add(self::UNIT_HEX[$k]->mul($fill_rad));
             }
             $this->cached_fill_polys->append($fp);
 
             /** @var PackedVector2Array $bt */
             $bt = new PackedVector2Array([
-                $center + self::UNIT_HEX[3] * $bevel_rad,
-                $center + self::UNIT_HEX[4] * $bevel_rad,
-                $center + self::UNIT_HEX[5] * $bevel_rad,
-                $center + self::UNIT_HEX[0] * $bevel_rad,
+                $center->add(self::UNIT_HEX[3]->mul($bevel_rad)),
+                $center->add(self::UNIT_HEX[4]->mul($bevel_rad)),
+                $center->add(self::UNIT_HEX[5]->mul($bevel_rad)),
+                $center->add(self::UNIT_HEX[0]->mul($bevel_rad)),
             ]);
             $this->cached_bevel_top->append($bt);
 
             /** @var PackedVector2Array $bb */
             $bb = new PackedVector2Array([
-                $center + self::UNIT_HEX[0] * $bevel_rad,
-                $center + self::UNIT_HEX[1] * $bevel_rad,
-                $center + self::UNIT_HEX[2] * $bevel_rad,
-                $center + self::UNIT_HEX[3] * $bevel_rad,
+                $center->add(self::UNIT_HEX[0]->mul($bevel_rad)),
+                $center->add(self::UNIT_HEX[1]->mul($bevel_rad)),
+                $center->add(self::UNIT_HEX[2]->mul($bevel_rad)),
+                $center->add(self::UNIT_HEX[3]->mul($bevel_rad)),
             ]);
             $this->cached_bevel_bot->append($bb);
 
             // Only cells missing a lower neighbor need the bottom 3D lip polygon
-            $has_br = $this->coord_to_id->has($v + self::HEX_DIRS[1]);
-            $has_bl = $this->coord_to_id->has($v + self::HEX_DIRS[2]);
+            $has_br = $this->coord_to_id->has($v->add(self::HEX_DIRS[1]));
+            $has_bl = $this->coord_to_id->has($v->add(self::HEX_DIRS[2]));
             if (!$has_br || !$has_bl) {
                 /** @var PackedVector2Array $lp */
                 $lp = new PackedVector2Array();
                 $lp->resize(6);
                 /** @var Vector2 $lip_c */
-                $lip_c = $center + new Vector2(0.0, 4.0);
+                $lip_c = $center->add(new Vector2(0.0, 4.0));
                 for ($k = 0; $k < 6; $k++) {
-                    $lp[$k] = $lip_c + self::UNIT_HEX[$k] * $fill_rad;
+                    $lp[$k] = $lip_c->add(self::UNIT_HEX[$k]->mul($fill_rad));
                 }
                 $this->cached_lip_polys->append($lp);
                 $this->cached_lip_rids->append((int) $this->regions[$i]);
@@ -1071,11 +1097,11 @@ class HexBoardView extends Control
             $s = -(int) $v->x - (int) $v->y;
             for ($dir_idx = 0; $dir_idx < 6; $dir_idx++) {
                 /** @var Vector2i $nv */
-                $nv = $v + self::HEX_DIRS[$dir_idx];
+                $nv = $v->add(self::HEX_DIRS[$dir_idx]);
                 /** @var Vector2 $p1 */
-                $p1 = $center + self::UNIT_HEX[$dir_idx] * $h;
+                $p1 = $center->add(self::UNIT_HEX[$dir_idx]->mul($h));
                 /** @var Vector2 $p2 */
-                $p2 = $center + self::UNIT_HEX[($dir_idx + 1) % 6] * $h;
+                $p2 = $center->add(self::UNIT_HEX[($dir_idx + 1) % 6]->mul($h));
                 if ($this->coord_to_id->has($nv)) {
                     $nid = (int) $this->coord_to_id[$nv];
                     if ($nid > $i) {
@@ -1129,7 +1155,7 @@ class HexBoardView extends Control
         $h = $this->cached_hex_size;
         /** @var Vector2i $v */
         $v = $this->coords[$cid];
-        return $this->cached_origin + new Vector2($h * self::SQRT3 * ((float) $v->x + (float) $v->y * 0.5), $h * 1.5 * (float) $v->y);
+        return $this->cached_origin->add(new Vector2($h * self::SQRT3 * ((float) $v->x + (float) $v->y * 0.5), $h * 1.5 * (float) $v->y));
     }
 
     private function _pos_to_cell(Vector2 $pos, bool $tighten_for_drag): int
@@ -1142,7 +1168,7 @@ class HexBoardView extends Control
             return -1;
         }
         /** @var Vector2 $local */
-        $local = $pos - $this->cached_origin;
+        $local = $pos->sub($this->cached_origin);
         $fq = (self::SQRT3 / 3.0 * $local->x - 1.0 / 3.0 * $local->y) / $h;
         $fr = (2.0 / 3.0 * $local->y) / $h;
         $fs = -$fq - $fr;
@@ -1209,7 +1235,7 @@ class HexBoardView extends Control
             $spd = $rng->randf_range(26.0, 66.0);
             $this->particles->append(dict([
                 'type' => 'dirt',
-                'pos' => $center + new Vector2($rng->randf_range(-5.0, 5.0), $rng->randf_range(-5.0, 5.0)),
+                'pos' => $center->add(new Vector2($rng->randf_range(-5.0, 5.0), $rng->randf_range(-5.0, 5.0))),
                 'vel' => new Vector2(cos($angle) * $spd, sin($angle) * $spd - 14.0),
                 'gravity' => 140.0,
                 'size' => $rng->randf_range(2.0, 3.8),
@@ -1234,7 +1260,7 @@ class HexBoardView extends Control
             $spd = $rng->randf_range(85.0, 195.0);
             $this->particles->append(dict([
                 'type' => 'confetti',
-                'pos' => $center + new Vector2($rng->randf_range(-6.0, 6.0), $rng->randf_range(-4.0, 4.0)),
+                'pos' => $center->add(new Vector2($rng->randf_range(-6.0, 6.0), $rng->randf_range(-4.0, 4.0))),
                 'vel' => new Vector2(cos($angle) * $spd, sin($angle) * $spd),
                 'gravity' => 560.0,
                 'size' => $rng->randf_range(4.2, 7.2),
@@ -1251,7 +1277,7 @@ class HexBoardView extends Control
     {
         $h = $this->cached_hex_size;
         /** @var Vector2 $center */
-        $center = $this->_cell_center($cid) + new Vector2(0, $h * 0.16);
+        $center = $this->_cell_center($cid)->add(new Vector2(0, $h * 0.16));
         $rng = new RandomNumberGenerator();
         $rng->randomize();
         /** @var GDArray<Color> $dirt_cols */
@@ -1261,7 +1287,7 @@ class HexBoardView extends Control
             $spd = $rng->randf_range(70.0, 175.0);
             $this->particles->append(dict([
                 'type' => 'dirt',
-                'pos' => $center + new Vector2($rng->randf_range(-8.0, 8.0), $rng->randf_range(-3.0, 5.0)),
+                'pos' => $center->add(new Vector2($rng->randf_range(-8.0, 8.0), $rng->randf_range(-3.0, 5.0))),
                 'vel' => new Vector2(cos($angle) * $spd, sin($angle) * $spd),
                 'gravity' => 520.0,
                 'size' => $rng->randf_range(3.2, 6.2),
@@ -1327,7 +1353,8 @@ class HexBoardView extends Control
             /** @var Vector2 $center */
             $center = $this->cached_centers[$i];
             $rid = (int) $this->regions[$i] % self::PALETTE->size();
-            $st = (int) $this->states[$i];
+            /** @var CellState $st */
+            $st = $this->states[$i];
             $sc = (float) $this->cell_scales[$i];
             $is_trampled = ($st === CellState::CROSS && (float) $this->cell_reveal_delay[$i] <= 0.0);
             $is_rock = ($st === CellState::WRONG_CROSS);
@@ -1448,8 +1475,8 @@ class HexBoardView extends Control
             $c->draw_circle($l_top, $leaf_r, $g_dark);
             $c->draw_circle($l_left, $leaf_r, $g_dark);
             $c->draw_circle($l_right, $leaf_r, $g_dark);
-            $c->draw_circle($l_top + new Vector2(-$leaf_r * 0.2, -$leaf_r * 0.2), $leaf_r * 0.36, $g_hi);
-            $c->draw_circle($l_left + new Vector2(-$leaf_r * 0.2, -$leaf_r * 0.2), $leaf_r * 0.30, $g_hi);
+            $c->draw_circle($l_top->add(new Vector2(-$leaf_r * 0.2, -$leaf_r * 0.2)), $leaf_r * 0.36, $g_hi);
+            $c->draw_circle($l_left->add(new Vector2(-$leaf_r * 0.2, -$leaf_r * 0.2)), $leaf_r * 0.30, $g_hi);
         } elseif ($style === 4) {
             // Wide V twin shoots + tiny center sprout
             /** @var Vector2 $mid */
@@ -1512,38 +1539,38 @@ class HexBoardView extends Control
         if ($rad <= 0.5) {
             return;
         }
-        $c->draw_arc($center + new Vector2(0.0, $rad * 0.12), $rad * 1.12, 0.0, TAU, 20, new Color(0.88, 0.28, 0.26, 0.72), 2.4, true);
+        $c->draw_arc($center->add(new Vector2(0.0, $rad * 0.12)), $rad * 1.12, 0.0, TAU, 20, new Color(0.88, 0.28, 0.26, 0.72), 2.4, true);
 
         // Flat polygonal ground shadow
         /** @var PackedVector2Array $sh_pts */
         $sh_pts = new PackedVector2Array([
-            $center + new Vector2(-$rad * 0.95, $rad * 0.42),
-            $center + new Vector2(-$rad * 0.55, $rad * 0.74),
-            $center + new Vector2($rad * 0.55, $rad * 0.74),
-            $center + new Vector2($rad * 0.95, $rad * 0.42),
-            $center + new Vector2($rad * 0.55, $rad * 0.18),
-            $center + new Vector2(-$rad * 0.55, $rad * 0.18),
+            $center->add(new Vector2(-$rad * 0.95, $rad * 0.42)),
+            $center->add(new Vector2(-$rad * 0.55, $rad * 0.74)),
+            $center->add(new Vector2($rad * 0.55, $rad * 0.74)),
+            $center->add(new Vector2($rad * 0.95, $rad * 0.42)),
+            $center->add(new Vector2($rad * 0.55, $rad * 0.18)),
+            $center->add(new Vector2(-$rad * 0.55, $rad * 0.18)),
         ]);
         $c->draw_colored_polygon($sh_pts, new Color(0.22, 0.16, 0.13, 0.30));
 
         /** @var PackedVector2Array $rock_pts */
         $rock_pts = new PackedVector2Array([
-            $center + new Vector2(-$rad * 0.85, $rad * 0.28),
-            $center + new Vector2(-$rad * 0.72, -$rad * 0.42),
-            $center + new Vector2(-$rad * 0.15, -$rad * 0.78),
-            $center + new Vector2($rad * 0.58, -$rad * 0.54),
-            $center + new Vector2($rad * 0.88, $rad * 0.14),
-            $center + new Vector2($rad * 0.52, $rad * 0.58),
-            $center + new Vector2(-$rad * 0.48, $rad * 0.58),
+            $center->add(new Vector2(-$rad * 0.85, $rad * 0.28)),
+            $center->add(new Vector2(-$rad * 0.72, -$rad * 0.42)),
+            $center->add(new Vector2(-$rad * 0.15, -$rad * 0.78)),
+            $center->add(new Vector2($rad * 0.58, -$rad * 0.54)),
+            $center->add(new Vector2($rad * 0.88, $rad * 0.14)),
+            $center->add(new Vector2($rad * 0.52, $rad * 0.58)),
+            $center->add(new Vector2(-$rad * 0.48, $rad * 0.58)),
         ]);
         $c->draw_colored_polygon($rock_pts, new Color('#7A706A'));
 
         /** @var PackedVector2Array $hi_pts */
         $hi_pts = new PackedVector2Array([
-            $center + new Vector2(-$rad * 0.62, -$rad * 0.30),
-            $center + new Vector2(-$rad * 0.14, -$rad * 0.64),
-            $center + new Vector2($rad * 0.38, -$rad * 0.44),
-            $center + new Vector2(-$rad * 0.08, -$rad * 0.12),
+            $center->add(new Vector2(-$rad * 0.62, -$rad * 0.30)),
+            $center->add(new Vector2(-$rad * 0.14, -$rad * 0.64)),
+            $center->add(new Vector2($rad * 0.38, -$rad * 0.44)),
+            $center->add(new Vector2(-$rad * 0.08, -$rad * 0.12)),
         ]);
         $c->draw_colored_polygon($hi_pts, new Color('#9D938C'));
 
@@ -1551,8 +1578,8 @@ class HexBoardView extends Control
         $outline = $rock_pts->duplicate();
         $outline->append($rock_pts[0]);
         $c->draw_polyline($outline, new Color('#4D443F'), 2.0, true);
-        $c->draw_line($center + new Vector2($rad * 0.05, -$rad * 0.20), $center + new Vector2($rad * 0.28, $rad * 0.08), new Color('#4D443F'), 1.6, true);
-        $c->draw_line($center + new Vector2($rad * 0.28, $rad * 0.08), $center + new Vector2($rad * 0.16, $rad * 0.28), new Color('#4D443F'), 1.6, true);
+        $c->draw_line($center->add(new Vector2($rad * 0.05, -$rad * 0.20)), $center->add(new Vector2($rad * 0.28, $rad * 0.08)), new Color('#4D443F'), 1.6, true);
+        $c->draw_line($center->add(new Vector2($rad * 0.28, $rad * 0.08)), $center->add(new Vector2($rad * 0.16, $rad * 0.28)), new Color('#4D443F'), 1.6, true);
     }
 
     // =========================================================================
@@ -1573,7 +1600,7 @@ class HexBoardView extends Control
         if (
             $this->pointer_down && !$this->is_dragging && !$this->long_press_triggered
             && $this->active_cell >= 0 && $this->press_elapsed >= self::LONG_PRESS_VISUAL_START
-            && (int) $this->states[$this->active_cell] !== CellState::WRONG_CROSS
+            && $this->states[$this->active_cell] !== CellState::WRONG_CROSS
         ) {
             $charging_cid = $this->active_cell;
             $charge_progress = clampf(
@@ -1583,7 +1610,7 @@ class HexBoardView extends Control
             );
         }
 
-        $charging_non_mole_cid = ($charging_cid >= 0 && (int) $this->states[$charging_cid] !== CellState::MOLE) ? $charging_cid : -1;
+        $charging_non_mole_cid = ($charging_cid >= 0 && $this->states[$charging_cid] !== CellState::MOLE) ? $charging_cid : -1;
 
         // 1. Conflict pulse overlays (only on conflicting cells)
         for ($i = 0; $i < $this->coords->size(); $i++) {
@@ -1601,7 +1628,7 @@ class HexBoardView extends Control
 
         // 2. Living moles (at most D <= 11 cells!)
         for ($i = 0; $i < $this->coords->size(); $i++) {
-            if ((int) $this->states[$i] !== CellState::MOLE) {
+            if ($this->states[$i] !== CellState::MOLE) {
                 continue;
             }
             /** @var Vector2 $center */
@@ -1661,7 +1688,7 @@ class HexBoardView extends Control
             $c->draw_colored_polygon($burrow_pts, new Color(0.24, 0.16, 0.11, 0.42));
 
             /** @var Vector2 $draw_pos */
-            $draw_pos = $center + $shake_offset + new Vector2(0.0, $jump_y);
+            $draw_pos = $center->add($shake_offset)->add(new Vector2(0.0, $jump_y));
             $c->draw_set_transform($draw_pos, $idle_rot, new Vector2(1.0 - $breath, 1.0 + $breath));
             /** @var Rect2 $dst */
             $dst = new Rect2(new Vector2(-$draw_sz * 0.5, -$draw_sz * 0.5), new Vector2($draw_sz, $draw_sz));
@@ -1677,7 +1704,7 @@ class HexBoardView extends Control
             $w_shake = new Vector2(sin($this->pulse_time * 65.0) * 4.5, 0.0);
             $w_sz = $tile_diam * 0.78;
             /** @var Rect2 $dst */
-            $dst = new Rect2($wc + $w_shake - new Vector2($w_sz * 0.5, $w_sz * 0.5), new Vector2($w_sz, $w_sz));
+            $dst = new Rect2($wc->add($w_shake)->sub(new Vector2($w_sz * 0.5, $w_sz * 0.5)), new Vector2($w_sz, $w_sz));
             $c->draw_texture_rect($this->tex_mole_panic, $dst, false);
         }
 
@@ -1685,13 +1712,13 @@ class HexBoardView extends Control
         if ($charging_cid >= 0) {
             /** @var Vector2 $cc */
             $cc = $this->cached_centers[$charging_cid];
-            if ((int) $this->states[$charging_cid] !== CellState::MOLE && $this->tex_dirt_mound !== null) {
+            if ($this->states[$charging_cid] !== CellState::MOLE && $this->tex_dirt_mound !== null) {
                 $shake_amp = 1.8 + $charge_progress * 3.2;
                 /** @var Vector2 $shake_offset */
                 $shake_offset = new Vector2(sin($this->pulse_time * 55.0) * $shake_amp, cos($this->pulse_time * 47.0) * $shake_amp * 0.5);
                 $mound_sz = $tile_diam * (0.42 + 0.38 * $charge_progress);
                 /** @var Rect2 $dst */
-                $dst = new Rect2($cc + $shake_offset - new Vector2($mound_sz * 0.5, $mound_sz * 0.45), new Vector2($mound_sz, $mound_sz));
+                $dst = new Rect2($cc->add($shake_offset)->sub(new Vector2($mound_sz * 0.5, $mound_sz * 0.45)), new Vector2($mound_sz, $mound_sz));
                 $c->draw_texture_rect($this->tex_dirt_mound, $dst, false);
             }
             $ring_r = $tile_diam * 0.38;

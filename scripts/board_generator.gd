@@ -44,12 +44,12 @@ static func generate(n: int, seed_val: int = 0) -> Dictionary:
 					diff_cells.append(cell)
 			_shuffle_array(diff_cells, rng)
 			var repaired: bool = false
-			for cell in diff_cells:
+			for cell: Vector2i in diff_cells:
 				var r: int = int(cell.x)
 				var c: int = int(cell.y)
 				var old_rid: int = int(regions[r][c])
 				var nb_list: Array[int] = []
-				for dir in DIRS:
+				for dir: Vector2i in DIRS:
 					var nr: int = r + int(dir.x)
 					var nc: int = c + int(dir.y)
 					if nr >= 0 and nr < n and nc >= 0 and nc < n:
@@ -68,7 +68,7 @@ static func generate(n: int, seed_val: int = 0) -> Dictionary:
 						alt_rids[regions[acell.x][acell.y]] = true
 				var kill_rids: Array[int] = []
 				var other_rids: Array[int] = []
-				for rid in nb_list:
+				for rid: int in nb_list:
 					if alt_rids.has(rid):
 						kill_rids.append(rid)
 					else:
@@ -102,7 +102,7 @@ static func _place_moles_bt(row: int, n: int, solution: Array[int], rng: RandomN
 	for c in range(0, n):
 		cands.append(c)
 	_shuffle_array(cands, rng)
-	for c_var in cands:
+	for c_var: int in cands:
 		var c: int = int(c_var)
 		var used: bool = false
 		for prev_r in range(0, row):
@@ -133,7 +133,7 @@ static func _grow_regions(n: int, sol_cols: Array[int], rng: RandomNumberGenerat
 	for r in range(0, n):
 		var c: int = int(sol_cols[r])
 		regions[r][c] = r
-		for dir in DIRS:
+		for dir: Vector2i in DIRS:
 			var nr: int = r + int(dir.x)
 			var nc: int = c + int(dir.y)
 			if nr >= 0 and nr < n and nc >= 0 and nc < n:
@@ -156,7 +156,7 @@ static func _grow_regions(n: int, sol_cols: Array[int], rng: RandomNumberGenerat
 			continue
 		regions[cell.x][cell.y] = rid
 		filled += 1
-		for dir in DIRS:
+		for dir: Vector2i in DIRS:
 			var nr: int = int(cell.x) + int(dir.x)
 			var nc: int = int(cell.y) + int(dir.y)
 			if nr >= 0 and nr < n and nc >= 0 and nc < n and int(regions[nr][nc]) == -1:
@@ -180,7 +180,7 @@ static func _is_connected(regions: Array, n: int, rid: int, exclude: Vector2i) -
 	var stack: Array[Vector2i] = [start]
 	while not stack.is_empty():
 		var cur: Vector2i = stack.pop_back()
-		for dir in DIRS:
+		for dir: Vector2i in DIRS:
 			var nb: Vector2i = cur + dir
 			if cells.has(nb) and not visited.has(nb):
 				visited[nb] = true
@@ -245,7 +245,7 @@ static func _solve_mrv(depth: int, n: int, limit: int, region_cells: Array, used
 			if min_len == 1:
 				break
 	used_regions[best_reg] = true
-	for cell in best_cands:
+	for cell: Vector2i in best_cands:
 		var r: int = int(cell.x)
 		var c: int = int(cell.y)
 		used_rows[r] = true

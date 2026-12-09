@@ -2,16 +2,45 @@
 
 class Main extends Control
 {
-    public const Color BG_COLOR = new Color('#FAF5EE');
-    public const Color CARD_COLOR = new Color('#FFFFFF');
-    public const Color TEXT_DARK = new Color('#4A352B');
-    public const Color TEXT_MUTED = new Color('#8F786C');
-    public const Color ACCENT_BROWN = new Color('#8C5E46');
-    public const Color ACCENT_TEAL = new Color('#5A9E8F');
-    public const Color ACCENT_GREEN = new Color('#62B078');
-    public const Color ACCENT_ORANGE = new Color('#E5935A');
-    public const Color ACCENT_RED = new Color('#E55353');
-    public const Color ACCENT_SOFT = new Color('#F0E6DA');
+    /** @var Color */
+    #[Init(new Color('#FAF5EE'))]
+    public const BG_COLOR = null;
+
+    /** @var Color */
+    #[Init(new Color('#FFFFFF'))]
+    public const CARD_COLOR = null;
+
+    /** @var Color */
+    #[Init(new Color('#4A352B'))]
+    public const TEXT_DARK = null;
+
+    /** @var Color */
+    #[Init(new Color('#8F786C'))]
+    public const TEXT_MUTED = null;
+
+    /** @var Color */
+    #[Init(new Color('#8C5E46'))]
+    public const ACCENT_BROWN = null;
+
+    /** @var Color */
+    #[Init(new Color('#5A9E8F'))]
+    public const ACCENT_TEAL = null;
+
+    /** @var Color */
+    #[Init(new Color('#62B078'))]
+    public const ACCENT_GREEN = null;
+
+    /** @var Color */
+    #[Init(new Color('#E5935A'))]
+    public const ACCENT_ORANGE = null;
+
+    /** @var Color */
+    #[Init(new Color('#E55353'))]
+    public const ACCENT_RED = null;
+
+    /** @var Color */
+    #[Init(new Color('#F0E6DA'))]
+    public const ACCENT_SOFT = null;
 
     /** @var GDArray<int> */
     public const array AVAILABLE_HEX_RADII = [2, 3, 4, 5];
@@ -28,8 +57,8 @@ class Main extends Control
     public ?StatsManager $stats = null;
     public ?SoundManager $sfx = null;
 
-    public int $current_screen = Screen::SPLASH;
-    public int $current_mode = GameMode::FREE;
+    public Screen $current_screen = Screen::SPLASH;
+    public GameMode $current_mode = GameMode::FREE;
     public int $current_hex_radius = 3;
     public int $current_stage_id = 1;
     public string $current_daily_key = '';
@@ -400,7 +429,7 @@ class Main extends Control
                 $pts->resize(7);
                 for ($k = 0; $k < 6; $k++) {
                     $ang = deg_to_rad(60.0 * (float) $k - 30.0);
-                    $pts[$k] = $center + new Vector2(cos($ang) * $r, sin($ang) * $r);
+                    $pts[$k] = $center->add(new Vector2(cos($ang) * $r, sin($ang) * $r));
                 }
                 $pts[6] = $pts[0];
 
@@ -551,10 +580,10 @@ class Main extends Control
     private function _draw_splash_emblem(Control $c): void
     {
         /** @var Vector2 $center */
-        $center = $c->size * 0.5;
+        $center = $c->size->mul(0.5);
         $r = 92.0;
         // 3D bottom lip
-        $lip_pts = self::_make_hex_pts($center + new Vector2(0.0, 7.0), $r);
+        $lip_pts = self::_make_hex_pts($center->add(new Vector2(0.0, 7.0)), $r);
         $c->draw_colored_polygon($lip_pts, new Color('#71B870'));
         // Main green hex face
         $pts = self::_make_hex_pts($center, $r);
@@ -578,7 +607,7 @@ class Main extends Control
         $oval = new PackedVector2Array();
         for ($i = 0; $i < 28; $i++) {
             $a = TAU * (float) $i / 28.0;
-            $oval->append($center + new Vector2(cos($a) * 48.0, sin($a) * 54.0 - 2.0));
+            $oval->append($center->add(new Vector2(cos($a) * 48.0, sin($a) * 54.0 - 2.0)));
         }
         $c->draw_colored_polygon($oval, new Color('#FFFDF9'));
     }
@@ -1094,7 +1123,7 @@ class Main extends Control
         $pts->resize(6);
         for ($i = 0; $i < 6; $i++) {
             $ang = deg_to_rad(60.0 * (float) $i - 30.0);
-            $pts[$i] = $center + new Vector2(cos($ang) * $rad, sin($ang) * $rad);
+            $pts[$i] = $center->add(new Vector2(cos($ang) * $rad, sin($ang) * $rad));
         }
         return $pts;
     }
@@ -2006,14 +2035,14 @@ class Main extends Control
         $this->_update_calendar_streak_ui(true);
 
         if ($this->cal_streak_panel !== null) {
-            $this->cal_streak_panel->pivot_offset = $this->cal_streak_panel->size * 0.5;
+            $this->cal_streak_panel->pivot_offset = $this->cal_streak_panel->size->mul(0.5);
             $this->cal_streak_panel->scale = new Vector2(1.24, 1.24);
             $stw = $this->create_tween();
             $stw->tween_property($this->cal_streak_panel, 'scale', Vector2::ONE, 0.34)->set_trans(Tween::TRANS_BACK)->set_ease(Tween::EASE_OUT);
         }
 
         if ($this->cal_detail_card !== null) {
-            $this->cal_detail_card->pivot_offset = $this->cal_detail_card->size * 0.5;
+            $this->cal_detail_card->pivot_offset = $this->cal_detail_card->size->mul(0.5);
             $this->cal_detail_card->scale = new Vector2(1.05, 1.05);
             $ctw = $this->create_tween();
             $ctw->tween_property($this->cal_detail_card, 'scale', Vector2::ONE, 0.30)->set_trans(Tween::TRANS_BACK)->set_ease(Tween::EASE_OUT);
@@ -2400,7 +2429,7 @@ class Main extends Control
     // =========================================================================
     // NAVIGATION & GAME LAUNCH
     // =========================================================================
-    private function _switch_screen(int $target, bool $animate = true): void
+    private function _switch_screen(Screen $target, bool $animate = true): void
     {
         $this->_close_modals();
         $this->current_screen = $target;
@@ -2419,7 +2448,8 @@ class Main extends Control
         foreach ($views as $pair_var) {
             /** @var GDArray $pair */
             $pair = $pair_var;
-            $k = (int) $pair[0];
+            /** @var Screen $k */
+            $k = $pair[0];
             /** @var ?Control $v */
             $v = $pair[1];
             if ($v === null) {
@@ -2680,7 +2710,7 @@ class Main extends Control
             $this->mistake_icon->queue_redraw();
         }
         if ($animate) {
-            $this->mistake_badge->pivot_offset = $this->mistake_badge->size * 0.5;
+            $this->mistake_badge->pivot_offset = $this->mistake_badge->size->mul(0.5);
             $this->mistake_badge->scale = new Vector2(1.28, 1.28);
             $tw = $this->create_tween();
             $tw->tween_property($this->mistake_badge, 'scale', Vector2::ONE, 0.25)->set_trans(Tween::TRANS_BACK)->set_ease(Tween::EASE_OUT);
@@ -2694,7 +2724,7 @@ class Main extends Control
         if ($region_id >= 0 && $region_id < $slots->size()) {
             /** @var Control $slot */
             $slot = $slots[$region_id];
-            $slot->pivot_offset = $slot->size * 0.5;
+            $slot->pivot_offset = $slot->size->mul(0.5);
             $slot->scale = new Vector2(1.45, 1.45);
             $tw = $this->create_tween();
             $tw->tween_property($slot, 'scale', Vector2::ONE, 0.32)->set_trans(Tween::TRANS_BACK)->set_ease(Tween::EASE_OUT);
@@ -2979,7 +3009,7 @@ class Main extends Control
     private function _draw_howto_illustration(Control $c, int $step_id): void
     {
         /** @var Vector2 $mid */
-        $mid = $c->size * 0.5;
+        $mid = $c->size->mul(0.5);
         if ($step_id === 1) {
             // Mini 7-cell flower hex with 3-axis lines crossing center
             $r = 12.5;
@@ -2996,7 +3026,7 @@ class Main extends Control
                 new Color('#8FD18E'), new Color('#C3A6E8'), new Color('#F5A875'), new Color('#6EC9BD'),
             ]);
             for ($i = 0; $i < $offs->size(); $i++) {
-                $pts = self::_make_hex_pts($mid + $offs[$i], $r - 0.6);
+                $pts = self::_make_hex_pts($mid->add($offs[$i]), $r - 0.6);
                 $c->draw_colored_polygon($pts, $cols[$i]);
                 /** @var PackedVector2Array $out */
                 $out = $pts->duplicate();
@@ -3006,11 +3036,11 @@ class Main extends Control
             // 3 straight axis guide lines across center
             /** @var Color $line_col */
             $line_col = new Color(1.0, 1.0, 1.0, 0.88);
-            $c->draw_line($mid - new Vector2(26, 0), $mid + new Vector2(26, 0), $line_col, 2.2, true);
-            $c->draw_line($mid - new Vector2(13, 22), $mid + new Vector2(13, 22), $line_col, 2.2, true);
-            $c->draw_line($mid - new Vector2(-13, 22), $mid + new Vector2(-13, 22), $line_col, 2.2, true);
+            $c->draw_line($mid->sub(new Vector2(26, 0)), $mid->add(new Vector2(26, 0)), $line_col, 2.2, true);
+            $c->draw_line($mid->sub(new Vector2(13, 22)), $mid->add(new Vector2(13, 22)), $line_col, 2.2, true);
+            $c->draw_line($mid->sub(new Vector2(-13, 22)), $mid->add(new Vector2(-13, 22)), $line_col, 2.2, true);
             if ($this->tex_mole_happy !== null) {
-                $c->draw_texture_rect($this->tex_mole_happy, new Rect2($mid - new Vector2(10, 10), new Vector2(20, 20)), false);
+                $c->draw_texture_rect($this->tex_mole_happy, new Rect2($mid->sub(new Vector2(10, 10)), new Vector2(20, 20)), false);
             }
         } elseif ($step_id === 2) {
             // Left: lush grass hex  ->  Right: recessed trampled grass hex
@@ -3029,9 +3059,9 @@ class Main extends Control
             $o1->append($p1[0]);
             $c->draw_polyline($o1, new Color('#7A5D4D'), 1.6, true);
             $g1 = $col1->darkened(0.26);
-            $c->draw_line($c1 + new Vector2(-3, 5), $c1 + new Vector2(-6, -4), $g1, 2.0, true);
-            $c->draw_line($c1 + new Vector2(0, 5), $c1 + new Vector2(0, -7), $g1, 2.2, true);
-            $c->draw_line($c1 + new Vector2(3, 5), $c1 + new Vector2(6, -4), $g1, 2.0, true);
+            $c->draw_line($c1->add(new Vector2(-3, 5)), $c1->add(new Vector2(-6, -4)), $g1, 2.0, true);
+            $c->draw_line($c1->add(new Vector2(0, 5)), $c1->add(new Vector2(0, -7)), $g1, 2.2, true);
+            $c->draw_line($c1->add(new Vector2(3, 5)), $c1->add(new Vector2(6, -4)), $g1, 2.0, true);
 
             $p2 = self::_make_hex_pts($c2, $r);
             $col2 = $col1->lerp(new Color('#C9BEB2'), 0.44)->darkened(0.14);
@@ -3042,8 +3072,8 @@ class Main extends Control
             $o2->append($p2[0]);
             $c->draw_polyline($o2, new Color('#7A5D4D'), 1.6, true);
             $g2 = $col1->lerp(new Color('#7A685A'), 0.40);
-            $c->draw_line($c2 + new Vector2(-9, 2), $c2 + new Vector2(9, 2), $g2, 2.0, true);
-            $c->draw_line($c2 + new Vector2(-7, 5), $c2 + new Vector2(7, 5), $g2, 1.8, true);
+            $c->draw_line($c2->add(new Vector2(-9, 2)), $c2->add(new Vector2(9, 2)), $g2, 2.0, true);
+            $c->draw_line($c2->add(new Vector2(-7, 5)), $c2->add(new Vector2(7, 5)), $g2, 1.8, true);
         } else {
             // Left: popped mole with charge ring, Right: small buried rock
             $r = 20.0;
@@ -3057,17 +3087,17 @@ class Main extends Control
             $c->draw_polyline($o1, new Color('#7A5D4D'), 1.6, true);
             $c->draw_arc($c1, 16.0, -PI * 0.5, PI * 1.1, 20, new Color(1, 1, 1, 0.9), 2.5, true);
             if ($this->tex_mole_happy !== null) {
-                $c->draw_texture_rect($this->tex_mole_happy, new Rect2($c1 - new Vector2(13, 13), new Vector2(26, 26)), false);
+                $c->draw_texture_rect($this->tex_mole_happy, new Rect2($c1->sub(new Vector2(13, 13)), new Vector2(26, 26)), false);
             }
 
             /** @var Vector2 $c2 */
             $c2 = new Vector2($mid->x + 22.0, $mid->y + 12.0);
             /** @var PackedVector2Array $rp */
             $rp = new PackedVector2Array([
-                $c2 + new Vector2(-10, 4), $c2 + new Vector2(-8, -5), $c2 + new Vector2(-1, -9),
-                $c2 + new Vector2(7, -6), $c2 + new Vector2(10, 2), $c2 + new Vector2(6, 7), $c2 + new Vector2(-6, 7),
+                $c2->add(new Vector2(-10, 4)), $c2->add(new Vector2(-8, -5)), $c2->add(new Vector2(-1, -9)),
+                $c2->add(new Vector2(7, -6)), $c2->add(new Vector2(10, 2)), $c2->add(new Vector2(6, 7)), $c2->add(new Vector2(-6, 7)),
             ]);
-            $c->draw_arc($c2 + new Vector2(0, 1), 13.0, 0.0, TAU, 18, new Color(0.88, 0.28, 0.26, 0.72), 2.0, true);
+            $c->draw_arc($c2->add(new Vector2(0, 1)), 13.0, 0.0, TAU, 18, new Color(0.88, 0.28, 0.26, 0.72), 2.0, true);
             $c->draw_colored_polygon($rp, new Color('#7A706A'));
             /** @var PackedVector2Array $ro */
             $ro = $rp->duplicate();

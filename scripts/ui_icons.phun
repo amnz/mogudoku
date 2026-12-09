@@ -9,7 +9,7 @@ class UiIcons extends RefCounted
     public static function draw_icon(Control $ctrl, string $icon_name, Color $color): void
     {
         /** @var Vector2 $c */
-        $c = $ctrl->size * 0.5;
+        $c = $ctrl->size->mul(0.5);
         $s = minf($ctrl->size->x, $ctrl->size->y) * 0.5;
         if ($icon_name === 'back') {
             self::_draw_back($ctrl, $c, $s, $color);
@@ -63,12 +63,12 @@ class UiIcons extends RefCounted
     {
         $w = maxf(2.4, $s * 0.24);
         /** @var Vector2 $tip */
-        $tip = $c + new Vector2(-$s * 0.52, 0.0);
+        $tip = $c->add(new Vector2(-$s * 0.52, 0.0));
         /** @var Vector2 $tail */
-        $tail = $c + new Vector2($s * 0.54, 0.0);
+        $tail = $c->add(new Vector2($s * 0.54, 0.0));
         self::_draw_round_line($ctrl, $tip, $tail, $col, $w);
-        self::_draw_round_line($ctrl, $tip, $tip + new Vector2($s * 0.44, -$s * 0.44), $col, $w);
-        self::_draw_round_line($ctrl, $tip, $tip + new Vector2($s * 0.44, $s * 0.44), $col, $w);
+        self::_draw_round_line($ctrl, $tip, $tip->add(new Vector2($s * 0.44, -$s * 0.44)), $col, $w);
+        self::_draw_round_line($ctrl, $tip, $tip->add(new Vector2($s * 0.44, $s * 0.44)), $col, $w);
     }
 
     private static function _draw_settings(Control $ctrl, Vector2 $c, float $s, Color $col): void
@@ -82,7 +82,7 @@ class UiIcons extends RefCounted
             $ang = (float) $i * TAU / 6.0;
             /** @var Vector2 $dir */
             $dir = new Vector2(cos($ang), sin($ang));
-            self::_draw_round_line($ctrl, $c + $dir * $r_in, $c + $dir * $r_out, $col, $w * 1.1);
+            self::_draw_round_line($ctrl, $c->add($dir->mul($r_in)), $c->add($dir->mul($r_out)), $col, $w * 1.1);
         }
     }
 
@@ -91,18 +91,18 @@ class UiIcons extends RefCounted
         $w = maxf(2.4, $s * 0.22);
         // Horizontal top shaft curving smoothly into a bottom U-turn on the right
         /** @var Vector2 $arc_c */
-        $arc_c = $c + new Vector2($s * 0.14, $s * 0.16);
+        $arc_c = $c->add(new Vector2($s * 0.14, $s * 0.16));
         $arc_r = $s * 0.46;
         $ctrl->draw_arc($arc_c, $arc_r, -PI * 0.5, PI * 0.5, 18, $col, $w, true);
         // Bottom tail extending left
-        self::_draw_round_line($ctrl, $arc_c + new Vector2(-$s * 0.36, $arc_r), $arc_c + new Vector2(0.0, $arc_r), $col, $w);
+        self::_draw_round_line($ctrl, $arc_c->add(new Vector2(-$s * 0.36, $arc_r)), $arc_c->add(new Vector2(0.0, $arc_r)), $col, $w);
         // Top shaft extending left to arrow tip
         /** @var Vector2 $tip */
         $tip = new Vector2($c->x - $s * 0.60, $arc_c->y - $arc_r);
-        self::_draw_round_line($ctrl, $tip, $arc_c + new Vector2(0.0, -$arc_r), $col, $w);
+        self::_draw_round_line($ctrl, $tip, $arc_c->add(new Vector2(0.0, -$arc_r)), $col, $w);
         // Arrowhead pointing left
-        self::_draw_round_line($ctrl, $tip, $tip + new Vector2($s * 0.36, -$s * 0.34), $col, $w);
-        self::_draw_round_line($ctrl, $tip, $tip + new Vector2($s * 0.36, $s * 0.34), $col, $w);
+        self::_draw_round_line($ctrl, $tip, $tip->add(new Vector2($s * 0.36, -$s * 0.34)), $col, $w);
+        self::_draw_round_line($ctrl, $tip, $tip->add(new Vector2($s * 0.36, $s * 0.34)), $col, $w);
     }
 
     private static function _draw_grass_reset(Control $ctrl, Vector2 $c, float $s, Color $col): void
@@ -110,22 +110,22 @@ class UiIcons extends RefCounted
         $w = maxf(2.2, $s * 0.20);
         // Cute 3-blade grass tuft springing upward + curved reset sweep underneath
         /** @var Vector2 $base */
-        $base = $c + new Vector2(0.0, $s * 0.32);
-        self::_draw_round_line($ctrl, $base + new Vector2(-$s * 0.22, 0.0), $c + new Vector2(-$s * 0.58, -$s * 0.38), $col, $w);
-        self::_draw_round_line($ctrl, $base, $c + new Vector2(0.0, -$s * 0.68), $col, $w * 1.08);
-        self::_draw_round_line($ctrl, $base + new Vector2($s * 0.22, 0.0), $c + new Vector2($s * 0.58, -$s * 0.38), $col, $w);
+        $base = $c->add(new Vector2(0.0, $s * 0.32));
+        self::_draw_round_line($ctrl, $base->add(new Vector2(-$s * 0.22, 0.0)), $c->add(new Vector2(-$s * 0.58, -$s * 0.38)), $col, $w);
+        self::_draw_round_line($ctrl, $base, $c->add(new Vector2(0.0, -$s * 0.68)), $col, $w * 1.08);
+        self::_draw_round_line($ctrl, $base->add(new Vector2($s * 0.22, 0.0)), $c->add(new Vector2($s * 0.58, -$s * 0.38)), $col, $w);
         // Soft curved ground baseline
         /** @var Color $soil_col */
         $soil_col = new Color($col->r, $col->g, $col->b, $col->a * 0.55);
-        self::_draw_round_line($ctrl, $c + new Vector2(-$s * 0.62, $s * 0.54), $c + new Vector2($s * 0.62, $s * 0.54), $soil_col, $w * 0.95);
+        self::_draw_round_line($ctrl, $c->add(new Vector2(-$s * 0.62, $s * 0.54)), $c->add(new Vector2($s * 0.62, $s * 0.54)), $soil_col, $w * 0.95);
     }
 
     private static function _draw_cross_clear(Control $ctrl, Vector2 $c, float $s, Color $col): void
     {
         $w = maxf(2.2, $s * 0.20);
         $d = $s * 0.42;
-        self::_draw_round_line($ctrl, $c + new Vector2(-$d, -$d), $c + new Vector2($d, $d), $col, $w);
-        self::_draw_round_line($ctrl, $c + new Vector2($d, -$d), $c + new Vector2(-$d, $d), $col, $w);
+        self::_draw_round_line($ctrl, $c->add(new Vector2(-$d, -$d)), $c->add(new Vector2($d, $d)), $col, $w);
+        self::_draw_round_line($ctrl, $c->add(new Vector2($d, -$d)), $c->add(new Vector2(-$d, $d)), $col, $w);
         /** @var Color $ring_col */
         $ring_col = new Color($col->r, $col->g, $col->b, $col->a * 0.48);
         $ctrl->draw_arc($c, $s * 0.78, 0.35, TAU - 0.35, 24, $ring_col, $w * 0.85, true);
@@ -134,9 +134,9 @@ class UiIcons extends RefCounted
     private static function _draw_auto_sparkle(Control $ctrl, Vector2 $c, float $s, Color $col): void
     {
         // Main cozy 4-point sparkle star + 2 small companion sparkles
-        self::_draw_four_star($ctrl, $c + new Vector2(-$s * 0.14, $s * 0.04), $s * 0.62, $col);
-        self::_draw_four_star($ctrl, $c + new Vector2($s * 0.50, -$s * 0.44), $s * 0.28, $col);
-        $ctrl->draw_circle($c + new Vector2($s * 0.52, $s * 0.36), maxf(1.8, $s * 0.14), $col);
+        self::_draw_four_star($ctrl, $c->add(new Vector2(-$s * 0.14, $s * 0.04)), $s * 0.62, $col);
+        self::_draw_four_star($ctrl, $c->add(new Vector2($s * 0.50, -$s * 0.44)), $s * 0.28, $col);
+        $ctrl->draw_circle($c->add(new Vector2($s * 0.52, $s * 0.36)), maxf(1.8, $s * 0.14), $col);
     }
 
     private static function _draw_four_star(Control $ctrl, Vector2 $center, float $r, Color $col): void
@@ -144,14 +144,14 @@ class UiIcons extends RefCounted
         $inner = $r * 0.30;
         /** @var PackedVector2Array $pts */
         $pts = new PackedVector2Array([
-            $center + new Vector2(0.0, -$r),
-            $center + new Vector2($inner, -$inner),
-            $center + new Vector2($r, 0.0),
-            $center + new Vector2($inner, $inner),
-            $center + new Vector2(0.0, $r),
-            $center + new Vector2(-$inner, $inner),
-            $center + new Vector2(-$r, 0.0),
-            $center + new Vector2(-$inner, -$inner),
+            $center->add(new Vector2(0.0, -$r)),
+            $center->add(new Vector2($inner, -$inner)),
+            $center->add(new Vector2($r, 0.0)),
+            $center->add(new Vector2($inner, $inner)),
+            $center->add(new Vector2(0.0, $r)),
+            $center->add(new Vector2(-$inner, $inner)),
+            $center->add(new Vector2(-$r, 0.0)),
+            $center->add(new Vector2(-$inner, -$inner)),
         ]);
         $ctrl->draw_colored_polygon($pts, $col);
     }
@@ -164,15 +164,15 @@ class UiIcons extends RefCounted
         $end_a = TAU - 0.62;
         $ctrl->draw_arc($c, $r, $start_a, $end_a, 24, $col, $w, true);
         /** @var Vector2 $tip */
-        $tip = $c + new Vector2(cos($end_a) * $r, sin($end_a) * $r);
+        $tip = $c->add(new Vector2(cos($end_a) * $r, sin($end_a) * $r));
         /** @var Vector2 $tang */
         $tang = new Vector2(-sin($end_a), cos($end_a))->normalized();
         /** @var Vector2 $perp */
         $perp = new Vector2(-$tang->y, $tang->x);
         $head = $s * 0.34;
         $wing = $s * 0.26;
-        self::_draw_round_line($ctrl, $tip, $tip - $tang * $head + $perp * $wing, $col, $w);
-        self::_draw_round_line($ctrl, $tip, $tip - $tang * $head - $perp * $wing, $col, $w);
+        self::_draw_round_line($ctrl, $tip, $tip->sub($tang->mul($head))->add($perp->mul($wing)), $col, $w);
+        self::_draw_round_line($ctrl, $tip, $tip->sub($tang->mul($head))->sub($perp->mul($wing)), $col, $w);
     }
 
     private static function _draw_clock(Control $ctrl, Vector2 $c, float $s, Color $col): void
@@ -180,8 +180,8 @@ class UiIcons extends RefCounted
         $w = maxf(1.8, $s * 0.20);
         $r = $s * 0.72;
         $ctrl->draw_arc($c, $r, 0.0, TAU, 24, $col, $w, true);
-        self::_draw_round_line($ctrl, $c, $c + new Vector2(0.0, -$r * 0.56), $col, $w);
-        self::_draw_round_line($ctrl, $c, $c + new Vector2($r * 0.44, $r * 0.16), $col, $w);
+        self::_draw_round_line($ctrl, $c, $c->add(new Vector2(0.0, -$r * 0.56)), $col, $w);
+        self::_draw_round_line($ctrl, $c, $c->add(new Vector2($r * 0.44, $r * 0.16)), $col, $w);
     }
 
     private static function _draw_rock_mistake(Control $ctrl, Vector2 $c, float $s, Color $col): void
@@ -189,13 +189,13 @@ class UiIcons extends RefCounted
         $r = $s * 0.78;
         /** @var PackedVector2Array $rock_pts */
         $rock_pts = new PackedVector2Array([
-            $c + new Vector2(-$r * 0.84, $r * 0.34),
-            $c + new Vector2(-$r * 0.70, -$r * 0.38),
-            $c + new Vector2(-$r * 0.14, -$r * 0.76),
-            $c + new Vector2($r * 0.56, -$r * 0.52),
-            $c + new Vector2($r * 0.86, $r * 0.20),
-            $c + new Vector2($r * 0.48, $r * 0.64),
-            $c + new Vector2(-$r * 0.48, $r * 0.64),
+            $c->add(new Vector2(-$r * 0.84, $r * 0.34)),
+            $c->add(new Vector2(-$r * 0.70, -$r * 0.38)),
+            $c->add(new Vector2(-$r * 0.14, -$r * 0.76)),
+            $c->add(new Vector2($r * 0.56, -$r * 0.52)),
+            $c->add(new Vector2($r * 0.86, $r * 0.20)),
+            $c->add(new Vector2($r * 0.48, $r * 0.64)),
+            $c->add(new Vector2(-$r * 0.48, $r * 0.64)),
         ]);
         /** @var Color $fill_col */
         $fill_col = new Color($col->r, $col->g, $col->b, $col->a * 0.24);
@@ -204,16 +204,16 @@ class UiIcons extends RefCounted
         $outline = $rock_pts->duplicate();
         $outline->append($rock_pts[0]);
         $ctrl->draw_polyline($outline, $col, maxf(1.8, $s * 0.20), true);
-        $ctrl->draw_line($c + new Vector2($r * 0.04, -$r * 0.18), $c + new Vector2($r * 0.26, $r * 0.10), $col, maxf(1.4, $s * 0.15), true);
-        $ctrl->draw_line($c + new Vector2($r * 0.26, $r * 0.10), $c + new Vector2($r * 0.14, $r * 0.32), $col, maxf(1.4, $s * 0.15), true);
+        $ctrl->draw_line($c->add(new Vector2($r * 0.04, -$r * 0.18)), $c->add(new Vector2($r * 0.26, $r * 0.10)), $col, maxf(1.4, $s * 0.15), true);
+        $ctrl->draw_line($c->add(new Vector2($r * 0.26, $r * 0.10)), $c->add(new Vector2($r * 0.14, $r * 0.32)), $col, maxf(1.4, $s * 0.15), true);
     }
 
     private static function _draw_cross_mistake(Control $ctrl, Vector2 $c, float $s, Color $col): void
     {
         $w = maxf(2.2, $s * 0.26);
         $d = $s * 0.54;
-        self::_draw_round_line($ctrl, $c + new Vector2(-$d, -$d), $c + new Vector2($d, $d), $col, $w);
-        self::_draw_round_line($ctrl, $c + new Vector2($d, -$d), $c + new Vector2(-$d, $d), $col, $w);
+        self::_draw_round_line($ctrl, $c->add(new Vector2(-$d, -$d)), $c->add(new Vector2($d, $d)), $col, $w);
+        self::_draw_round_line($ctrl, $c->add(new Vector2($d, -$d)), $c->add(new Vector2(-$d, $d)), $col, $w);
     }
 
     private static function _draw_hex_badge(Control $ctrl, Vector2 $c, float $s, Color $col): void
@@ -224,7 +224,7 @@ class UiIcons extends RefCounted
         $pts->resize(7);
         for ($i = 0; $i < 6; $i++) {
             $ang = deg_to_rad(60.0 * (float) $i - 30.0);
-            $pts[$i] = $c + new Vector2(cos($ang) * $r, sin($ang) * $r);
+            $pts[$i] = $c->add(new Vector2(cos($ang) * $r, sin($ang) * $r));
         }
         $pts[6] = $pts[0];
         /** @var Color $fill_col */
@@ -237,9 +237,9 @@ class UiIcons extends RefCounted
     {
         /** @var PackedVector2Array $pts */
         $pts = new PackedVector2Array([
-            $c + new Vector2(-$s * 0.42, -$s * 0.62),
-            $c + new Vector2($s * 0.68, 0.0),
-            $c + new Vector2(-$s * 0.42, $s * 0.62),
+            $c->add(new Vector2(-$s * 0.42, -$s * 0.62)),
+            $c->add(new Vector2($s * 0.68, 0.0)),
+            $c->add(new Vector2(-$s * 0.42, $s * 0.62)),
         ]);
         $ctrl->draw_colored_polygon($pts, $col);
     }
@@ -251,7 +251,7 @@ class UiIcons extends RefCounted
         $pts->resize(7);
         for ($i = 0; $i < 6; $i++) {
             $ang = deg_to_rad(60.0 * (float) $i - 30.0);
-            $pts[$i] = $center + new Vector2(cos($ang) * $r, sin($ang) * $r);
+            $pts[$i] = $center->add(new Vector2(cos($ang) * $r, sin($ang) * $r));
         }
         $pts[6] = $pts[0];
         /** @var Color $fill */
@@ -264,22 +264,22 @@ class UiIcons extends RefCounted
     {
         $r = $s * 0.42;
         $w = maxf(1.7, $s * 0.16);
-        self::_draw_mini_hex($ctrl, $c + new Vector2(0.0, -$r * 0.92), $r, $col, $w);
-        self::_draw_mini_hex($ctrl, $c + new Vector2(-$r * 0.86, $r * 0.56), $r, $col, $w);
-        self::_draw_mini_hex($ctrl, $c + new Vector2($r * 0.86, $r * 0.56), $r, $col, $w);
+        self::_draw_mini_hex($ctrl, $c->add(new Vector2(0.0, -$r * 0.92)), $r, $col, $w);
+        self::_draw_mini_hex($ctrl, $c->add(new Vector2(-$r * 0.86, $r * 0.56)), $r, $col, $w);
+        self::_draw_mini_hex($ctrl, $c->add(new Vector2($r * 0.86, $r * 0.56)), $r, $col, $w);
     }
 
     private static function _draw_calendar(Control $ctrl, Vector2 $c, float $s, Color $col): void
     {
         $w = maxf(1.8, $s * 0.18);
         /** @var Rect2 $rect */
-        $rect = new Rect2($c - new Vector2($s * 0.68, $s * 0.56), new Vector2($s * 1.36, $s * 1.24));
+        $rect = new Rect2($c->sub(new Vector2($s * 0.68, $s * 0.56)), new Vector2($s * 1.36, $s * 1.24));
         $ctrl->draw_rect($rect, $col, false, $w);
         $ctrl->draw_line(new Vector2($rect->position->x, $rect->position->y + $s * 0.36), new Vector2($rect->end->x, $rect->position->y + $s * 0.36), $col, $w, true);
         self::_draw_round_line($ctrl, new Vector2($c->x - $s * 0.34, $rect->position->y - $s * 0.18), new Vector2($c->x - $s * 0.34, $rect->position->y + $s * 0.12), $col, $w);
         self::_draw_round_line($ctrl, new Vector2($c->x + $s * 0.34, $rect->position->y - $s * 0.18), new Vector2($c->x + $s * 0.34, $rect->position->y + $s * 0.12), $col, $w);
         // Small star/dot inside calendar
-        $ctrl->draw_circle($c + new Vector2(0.0, $s * 0.24), maxf(2.2, $s * 0.20), $col);
+        $ctrl->draw_circle($c->add(new Vector2(0.0, $s * 0.24)), maxf(2.2, $s * 0.20), $col);
     }
 
     private static function _draw_help(Control $ctrl, Vector2 $c, float $s, Color $col): void
@@ -287,9 +287,9 @@ class UiIcons extends RefCounted
         $w = maxf(2.0, $s * 0.20);
         $ctrl->draw_arc($c, $s * 0.78, 0.0, TAU, 24, $col, $w, true);
         // Question mark arc + stem + dot
-        $ctrl->draw_arc($c + new Vector2(0.0, -$s * 0.18), $s * 0.24, -PI * 0.95, PI * 0.35, 14, $col, $w, true);
-        self::_draw_round_line($ctrl, $c + new Vector2(0.0, $s * 0.06), $c + new Vector2(0.0, $s * 0.18), $col, $w);
-        $ctrl->draw_circle($c + new Vector2(0.0, $s * 0.42), maxf(1.6, $w * 0.52), $col);
+        $ctrl->draw_arc($c->add(new Vector2(0.0, -$s * 0.18)), $s * 0.24, -PI * 0.95, PI * 0.35, 14, $col, $w, true);
+        self::_draw_round_line($ctrl, $c->add(new Vector2(0.0, $s * 0.06)), $c->add(new Vector2(0.0, $s * 0.18)), $col, $w);
+        $ctrl->draw_circle($c->add(new Vector2(0.0, $s * 0.42)), maxf(1.6, $w * 0.52), $col);
     }
 
     private static function _draw_trophy(Control $ctrl, Vector2 $c, float $s, Color $col): void
@@ -298,11 +298,11 @@ class UiIcons extends RefCounted
         // Cup body
         /** @var PackedVector2Array $cup */
         $cup = new PackedVector2Array([
-            $c + new Vector2(-$s * 0.48, -$s * 0.62),
-            $c + new Vector2($s * 0.48, -$s * 0.62),
-            $c + new Vector2($s * 0.34, $s * 0.08),
-            $c + new Vector2(0.0, $s * 0.24),
-            $c + new Vector2(-$s * 0.34, $s * 0.08),
+            $c->add(new Vector2(-$s * 0.48, -$s * 0.62)),
+            $c->add(new Vector2($s * 0.48, -$s * 0.62)),
+            $c->add(new Vector2($s * 0.34, $s * 0.08)),
+            $c->add(new Vector2(0.0, $s * 0.24)),
+            $c->add(new Vector2(-$s * 0.34, $s * 0.08)),
         ]);
         /** @var Color $cup_fill */
         $cup_fill = new Color($col->r, $col->g, $col->b, $col->a * 0.20);
@@ -312,11 +312,11 @@ class UiIcons extends RefCounted
         $out->append($cup[0]);
         $ctrl->draw_polyline($out, $col, $w, true);
         // Handles
-        $ctrl->draw_arc($c + new Vector2(-$s * 0.46, -$s * 0.26), $s * 0.22, PI * 0.5, PI * 1.5, 10, $col, $w * 0.9, true);
-        $ctrl->draw_arc($c + new Vector2($s * 0.46, -$s * 0.26), $s * 0.22, -PI * 0.5, PI * 0.5, 10, $col, $w * 0.9, true);
+        $ctrl->draw_arc($c->add(new Vector2(-$s * 0.46, -$s * 0.26)), $s * 0.22, PI * 0.5, PI * 1.5, 10, $col, $w * 0.9, true);
+        $ctrl->draw_arc($c->add(new Vector2($s * 0.46, -$s * 0.26)), $s * 0.22, -PI * 0.5, PI * 0.5, 10, $col, $w * 0.9, true);
         // Stem & base
-        self::_draw_round_line($ctrl, $c + new Vector2(0.0, $s * 0.24), $c + new Vector2(0.0, $s * 0.62), $col, $w);
-        self::_draw_round_line($ctrl, $c + new Vector2(-$s * 0.36, $s * 0.64), $c + new Vector2($s * 0.36, $s * 0.64), $col, $w);
+        self::_draw_round_line($ctrl, $c->add(new Vector2(0.0, $s * 0.24)), $c->add(new Vector2(0.0, $s * 0.62)), $col, $w);
+        self::_draw_round_line($ctrl, $c->add(new Vector2(-$s * 0.36, $s * 0.64)), $c->add(new Vector2($s * 0.36, $s * 0.64)), $col, $w);
     }
 
     private static function _draw_star(Control $ctrl, Vector2 $c, float $s, Color $col): void
@@ -329,7 +329,7 @@ class UiIcons extends RefCounted
         for ($i = 0; $i < 10; $i++) {
             $ang = deg_to_rad(36.0 * (float) $i - 90.0);
             $r = ($i % 2 === 0) ? $r_out : $r_in;
-            $pts[$i] = $c + new Vector2(cos($ang) * $r, sin($ang) * $r);
+            $pts[$i] = $c->add(new Vector2(cos($ang) * $r, sin($ang) * $r));
         }
         $ctrl->draw_colored_polygon($pts, $col);
     }
@@ -340,13 +340,13 @@ class UiIcons extends RefCounted
         // Cozy roof + house body
         /** @var PackedVector2Array $house */
         $house = new PackedVector2Array([
-            $c + new Vector2(0.0, -$s * 0.72),
-            $c + new Vector2($s * 0.74, -$s * 0.08),
-            $c + new Vector2($s * 0.54, -$s * 0.08),
-            $c + new Vector2($s * 0.54, $s * 0.66),
-            $c + new Vector2(-$s * 0.54, $s * 0.66),
-            $c + new Vector2(-$s * 0.54, -$s * 0.08),
-            $c + new Vector2(-$s * 0.74, -$s * 0.08),
+            $c->add(new Vector2(0.0, -$s * 0.72)),
+            $c->add(new Vector2($s * 0.74, -$s * 0.08)),
+            $c->add(new Vector2($s * 0.54, -$s * 0.08)),
+            $c->add(new Vector2($s * 0.54, $s * 0.66)),
+            $c->add(new Vector2(-$s * 0.54, $s * 0.66)),
+            $c->add(new Vector2(-$s * 0.54, -$s * 0.08)),
+            $c->add(new Vector2(-$s * 0.74, -$s * 0.08)),
         ]);
         /** @var Color $fill */
         $fill = new Color($col->r, $col->g, $col->b, $col->a * 0.22);
@@ -356,30 +356,30 @@ class UiIcons extends RefCounted
         $out->append($house[0]);
         $ctrl->draw_polyline($out, $col, $w, true);
         // Small door
-        $ctrl->draw_rect(new Rect2($c + new Vector2(-$s * 0.16, $s * 0.18), new Vector2($s * 0.32, $s * 0.48)), $col, true);
+        $ctrl->draw_rect(new Rect2($c->add(new Vector2(-$s * 0.16, $s * 0.18)), new Vector2($s * 0.32, $s * 0.48)), $col, true);
     }
 
     private static function _draw_flame(Control $ctrl, Vector2 $c, float $s, Color $col): void
     {
         /** @var PackedVector2Array $outer */
         $outer = new PackedVector2Array([
-            $c + new Vector2(0.0, -$s * 0.80),
-            $c + new Vector2($s * 0.46, -$s * 0.22),
-            $c + new Vector2($s * 0.60, $s * 0.26),
-            $c + new Vector2($s * 0.36, $s * 0.68),
-            $c + new Vector2(0.0, $s * 0.78),
-            $c + new Vector2(-$s * 0.36, $s * 0.68),
-            $c + new Vector2(-$s * 0.60, $s * 0.26),
-            $c + new Vector2(-$s * 0.44, -$s * 0.18),
-            $c + new Vector2(-$s * 0.14, -$s * 0.04),
+            $c->add(new Vector2(0.0, -$s * 0.80)),
+            $c->add(new Vector2($s * 0.46, -$s * 0.22)),
+            $c->add(new Vector2($s * 0.60, $s * 0.26)),
+            $c->add(new Vector2($s * 0.36, $s * 0.68)),
+            $c->add(new Vector2(0.0, $s * 0.78)),
+            $c->add(new Vector2(-$s * 0.36, $s * 0.68)),
+            $c->add(new Vector2(-$s * 0.60, $s * 0.26)),
+            $c->add(new Vector2(-$s * 0.44, -$s * 0.18)),
+            $c->add(new Vector2(-$s * 0.14, -$s * 0.04)),
         ]);
         $ctrl->draw_colored_polygon($outer, $col);
         /** @var PackedVector2Array $inner */
         $inner = new PackedVector2Array([
-            $c + new Vector2(0.0, -$s * 0.14),
-            $c + new Vector2($s * 0.24, $s * 0.30),
-            $c + new Vector2(0.0, $s * 0.58),
-            $c + new Vector2(-$s * 0.24, $s * 0.30),
+            $c->add(new Vector2(0.0, -$s * 0.14)),
+            $c->add(new Vector2($s * 0.24, $s * 0.30)),
+            $c->add(new Vector2(0.0, $s * 0.58)),
+            $c->add(new Vector2(-$s * 0.24, $s * 0.30)),
         ]);
         $ctrl->draw_colored_polygon($inner, new Color('#FFE28A'));
     }

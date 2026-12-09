@@ -67,7 +67,7 @@ static func _draw_settings(ctrl: Control, c: Vector2, s: float, col: Color) -> v
 	var r_in: float = r_ring + w * 0.30
 	var r_out: float = s * 0.78
 	for i in range(0, 6):
-		var ang = float(i) * TAU / 6.0
+		var ang: float = float(i) * TAU / 6.0
 		var dir: Vector2 = Vector2(cos(ang), sin(ang))
 		_draw_round_line(ctrl, c + dir * r_in, c + dir * r_out, col, w * 1.1)
 
@@ -119,7 +119,7 @@ static func _draw_refresh(ctrl: Control, c: Vector2, s: float, col: Color) -> vo
 	var w: float = maxf(2.4, s * 0.22)
 	var r: float = s * 0.58
 	var start_a: float = 0.22
-	var end_a = TAU - 0.62
+	var end_a: float = TAU - 0.62
 	ctrl.draw_arc(c, r, start_a, end_a, 24, col, w, true)
 	var tip: Vector2 = c + Vector2(cos(end_a) * r, sin(end_a) * r)
 	var tang: Vector2 = Vector2(-sin(end_a), cos(end_a)).normalized()

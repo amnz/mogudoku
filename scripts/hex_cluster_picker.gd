@@ -60,8 +60,8 @@ func get_layout_metrics() -> Dictionary:
 	var s: float = minf(self.size.x / DESIGN_W, self.size.y / DESIGN_H)
 	if s <= 0.01:
 		s = 1.0
-	var ox = (self.size.x - DESIGN_W * s) * 0.5
-	var oy = (self.size.y - DESIGN_H * s) * 0.5
+	var ox: float = (self.size.x - DESIGN_W * s) * 0.5
+	var oy: float = (self.size.y - DESIGN_H * s) * 0.5
 	var big_r: float = 76.0 * s
 	var daily_c: Vector2 = Vector2(ox + 80.0 * s, oy + 100.0 * s)
 	var big_step: float = (76.0 + 5.5) * s
@@ -74,7 +74,7 @@ func get_layout_metrics() -> Dictionary:
 	var centers: Array[Vector2] = [daily_c, stage_c, Vector2(fp_cx - dx, fp_y), Vector2(fp_cx, fp_y), Vector2(fp_cx + dx, fp_y), Vector2(fp_cx - dx * 0.5, fp_y + dy), Vector2(fp_cx + dx * 0.5, fp_y + dy)]
 	var radii: Array[float] = [big_r, big_r, small_r, small_r + 1.5 * s, small_r, small_r, small_r]
 	var mole_center: Vector2 = Vector2(ox + 276.0 * s, oy + 247.0 * s)
-	var house_horizon_y = oy + 168.0 * s
+	var house_horizon_y: float = oy + 168.0 * s
 	return {
 		"s": s,
 		"ox": ox,
@@ -100,7 +100,7 @@ func _hit_test(pos: Vector2) -> int:
 	var centers: Array = m["centers"]
 	var radii: Array = m["radii"]
 	var order: Array[int] = [3, 5, 6, 2, 4, 1, 0]
-	for idx_var in order:
+	for idx_var: int in order:
 		var idx: int = int(idx_var)
 		var c: Vector2 = centers[idx]
 		var r: float = float(radii[idx])
@@ -165,7 +165,7 @@ func _draw() -> void:
 	var f_extra: Font = self.font_extrabold if self.font_extrabold != null else self.get_theme_default_font()
 	var f_bold: Font = self.font_bold if self.font_bold != null else f_extra
 	var daily_rb_bg: Color = Color("#4CB572") if self.daily_is_cleared else Color("#FFD84D")
-	var daily_rb_fg = Color.WHITE if self.daily_is_cleared else Color("#5C3A28")
+	var daily_rb_fg: Color = Color.WHITE if self.daily_is_cleared else Color("#5C3A28")
 	self._draw_big_hex(centers[0], float(radii[0]), s, self.pressed_idx == 0, self.tex_daily, Color("#3D8F78"), self.daily_ribbon_text, daily_rb_bg, daily_rb_fg, false, "デイリー", self.daily_cta_text, Color("#2B8A72"), f_extra)
 	self._draw_big_hex(centers[1], float(radii[1]), s, self.pressed_idx == 1, self.tex_stage, Color("#C47A36"), self.stage_ribbon_text, Color("#FFD84D"), Color("#5C3A28"), true, "ステージ", "ぼうけん", Color("#C96A22"), f_extra)
 	var last_short: String = "幅%d" % [2 * self.last_radius + 1]
@@ -181,15 +181,15 @@ func _draw_textured_hex(c: Vector2, r: float, tex: Texture2D, fallback_col: Colo
 	if tex == null:
 		self.draw_colored_polygon(pts, fallback_col.darkened(0.06) if is_pressed else fallback_col)
 		return
-	var ts = tex.get_size()
-	var aspect = ts.x / ts.y if ts.y > 0.0 else 1.0
+	var ts: Vector2 = tex.get_size()
+	var aspect: float = ts.x / ts.y if ts.y > 0.0 else 1.0
 	var uvs: PackedVector2Array = PackedVector2Array()
 	uvs.resize(6)
 	var cols: PackedColorArray = PackedColorArray()
 	cols.resize(6)
-	var tint = Color(0.93, 0.93, 0.93, 1.0) if is_pressed else Color.WHITE
+	var tint: Color = Color(0.93, 0.93, 0.93, 1.0) if is_pressed else Color.WHITE
 	for i in range(0, 6):
-		var off = pts[i] - c
+		var off: Vector2 = pts[i] - c
 		var u: float = 0.0
 		var v: float = 0.0
 		if is_portrait_art:
@@ -205,8 +205,8 @@ func _draw_textured_hex(c: Vector2, r: float, tex: Texture2D, fallback_col: Colo
 
 func _draw_lower_scrim(c: Vector2, r: float, max_alpha: float) -> void:
 	var pts: PackedVector2Array = _pointy_hex(c, r)
-	var left_mid = pts[4].lerp(pts[3], 0.52)
-	var right_mid = pts[0].lerp(pts[1], 0.52)
+	var left_mid: Vector2 = pts[4].lerp(pts[3], 0.52)
+	var right_mid: Vector2 = pts[0].lerp(pts[1], 0.52)
 	var sp: PackedVector2Array = PackedVector2Array([left_mid, right_mid, pts[1], pts[2], pts[3]])
 	var sc: PackedColorArray = PackedColorArray([Color(0.15, 0.09, 0.05, 0.0), Color(0.15, 0.09, 0.05, 0.0), Color(0.15, 0.09, 0.05, max_alpha * 0.72), Color(0.15, 0.09, 0.05, max_alpha), Color(0.15, 0.09, 0.05, max_alpha * 0.72)])
 	self.draw_polygon(sp, sc)
@@ -214,7 +214,7 @@ func _draw_lower_scrim(c: Vector2, r: float, max_alpha: float) -> void:
 
 func _draw_big_hex(base_c: Vector2, r: float, s: float, is_pressed: bool, tex: Texture2D, lip_col: Color, ribbon_txt: String, rb_bg: Color, rb_fg: Color, ribbon_left: bool, title_txt: String, cta_txt: String, cta_col: Color, f_extra: Font) -> void:
 	var press_y: float = 5.0 * s if is_pressed else 0.0
-	var c = base_c + Vector2(0.0, press_y)
+	var c: Vector2 = base_c + Vector2(0.0, press_y)
 	if not is_pressed:
 		var sh: PackedVector2Array = _pointy_hex(base_c + Vector2(0.0, 9.5 * s), r + 1.0 * s)
 		self.draw_colored_polygon(sh, Color(0.24, 0.16, 0.10, 0.22))
@@ -227,7 +227,7 @@ func _draw_big_hex(base_c: Vector2, r: float, s: float, is_pressed: bool, tex: T
 	border.append(pts[0])
 	var bw_line: float = 4.2 * s
 	self.draw_polyline(border, Color.WHITE, bw_line, true)
-	for pt in pts:
+	for pt: Vector2 in pts:
 		self.draw_circle(pt, bw_line * 0.48, Color.WHITE)
 	var t_sz: int = int(roundf(15.0 * s))
 	var t_w: float = f_extra.get_string_size(title_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, t_sz).x
@@ -236,8 +236,8 @@ func _draw_big_hex(base_c: Vector2, r: float, s: float, is_pressed: bool, tex: T
 	self.draw_string(f_extra, t_pos, title_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, t_sz, Color.WHITE)
 	var pw: float = 78.0 * s
 	var ph: float = 22.0 * s
-	var px = c.x - pw * 0.5
-	var py = c.y + 32.0 * s
+	var px: float = c.x - pw * 0.5
+	var py: float = c.y + 32.0 * s
 	self._draw_pill(Rect2(px, py + 2.2 * s, pw, ph), Color(0.28, 0.18, 0.12, 0.20))
 	self._draw_pill(Rect2(px, py, pw, ph), Color.WHITE)
 	var c_sz: int = int(roundf(11.5 * s))
@@ -247,8 +247,8 @@ func _draw_big_hex(base_c: Vector2, r: float, s: float, is_pressed: bool, tex: T
 	var rt_w: float = f_extra.get_string_size(ribbon_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, r_sz).x
 	var rw: float = maxf(52.0 * s, rt_w + 18.0 * s)
 	var rh: float = 20.0 * s
-	var rx = c.x - rw - 12.0 * s if ribbon_left else c.x + 12.0 * s
-	var ry = c.y - r + 14.0 * s
+	var rx: float = c.x - rw - 12.0 * s if ribbon_left else c.x + 12.0 * s
+	var ry: float = c.y - r + 14.0 * s
 	self._draw_pill(Rect2(rx, ry + 2.0 * s, rw, rh), Color(0.28, 0.18, 0.12, 0.22))
 	self._draw_pill(Rect2(rx - 2.0 * s, ry - 2.0 * s, rw + 4.0 * s, rh + 4.0 * s), Color.WHITE)
 	self._draw_pill(Rect2(rx, ry, rw, rh), rb_bg)
@@ -257,7 +257,7 @@ func _draw_big_hex(base_c: Vector2, r: float, s: float, is_pressed: bool, tex: T
 
 func _draw_small_hex(base_c: Vector2, r: float, s: float, is_pressed: bool, tex: Texture2D, lip_col: Color, title_txt: String, pill_txt: String, pill_col: Color, is_hub: bool, f_extra: Font, f_bold: Font) -> void:
 	var press_y: float = 4.2 * s if is_pressed else 0.0
-	var c = base_c + Vector2(0.0, press_y)
+	var c: Vector2 = base_c + Vector2(0.0, press_y)
 	if not is_pressed:
 		var sh: PackedVector2Array = _pointy_hex(base_c + Vector2(0.0, 8.0 * s), r + 0.6 * s)
 		self.draw_colored_polygon(sh, Color(0.24, 0.16, 0.10, 0.20))
@@ -270,7 +270,7 @@ func _draw_small_hex(base_c: Vector2, r: float, s: float, is_pressed: bool, tex:
 	border.append(pts[0])
 	var bw_line: float = 3.4 * s
 	self.draw_polyline(border, Color.WHITE, bw_line, true)
-	for pt in pts:
+	for pt: Vector2 in pts:
 		self.draw_circle(pt, bw_line * 0.46, Color.WHITE)
 	var t_sz: int = int(roundf((9.3 if is_hub else 13.8) * s))
 	var t_w: float = f_extra.get_string_size(title_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, t_sz).x
@@ -282,15 +282,15 @@ func _draw_small_hex(base_c: Vector2, r: float, s: float, is_pressed: bool, tex:
 	var tri_space: float = 9.0 * s if is_hub else 0.0
 	var pw: float = maxf((50.0 if is_hub else 44.0) * s, pt_w + tri_space + 14.0 * s)
 	var ph: float = 15.6 * s
-	var px = c.x - pw * 0.5
-	var py = c.y + 19.6 * s
+	var px: float = c.x - pw * 0.5
+	var py: float = c.y + 19.6 * s
 	self._draw_pill(Rect2(px, py + 1.6 * s, pw, ph), Color(0.28, 0.18, 0.12, 0.18))
 	self._draw_pill(Rect2(px, py, pw, ph), Color.WHITE)
 	var content_w: float = pt_w + tri_space
-	var start_x = c.x - content_w * 0.5
+	var start_x: float = c.x - content_w * 0.5
 	if is_hub:
-		var ty = py + ph * 0.5
-		var tx = start_x + 1.0 * s
+		var ty: float = py + ph * 0.5
+		var tx: float = start_x + 1.0 * s
 		var tri: PackedVector2Array = PackedVector2Array([Vector2(tx, ty - 3.6 * s), Vector2(tx + 6.0 * s, ty), Vector2(tx, ty + 3.6 * s)])
 		self.draw_colored_polygon(tri, pill_col)
 	self.draw_string(f_bold, Vector2(start_x + tri_space, py + 11.2 * s), pill_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, p_sz, pill_col)

@@ -34,7 +34,7 @@ var coords: Array[Vector2i] = []
 var coord_to_id: Dictionary = {}
 var regions: Array[int] = []
 var solution_set: Dictionary = {}
-var states: Array[int] = []
+var states: Array[CellState.Type] = []
 var conflicts: Array[bool] = []
 var cell_scales: Array[float] = []
 var cell_bounce_v: Array[float] = []
@@ -71,7 +71,7 @@ var last_drag_pos: Vector2 = Vector2.ZERO
 var active_cell: int = -1
 var press_elapsed: float = 0.0
 var is_dragging: bool = false
-var drag_target_state: int = CellState.CROSS
+var drag_target_state: CellState.Type = CellState.CROSS
 var long_press_triggered: bool = false
 var current_stroke_undo: Array = []
 var stroke_visited: Dictionary = {}
@@ -125,7 +125,7 @@ func _precompute_color_tables() -> void:
 	self.cached_grass_hi_cols.clear()
 	self.cached_trampled_cols.clear()
 	self.cached_lip_cols.clear()
-	for base_col_var in PALETTE:
+	for base_col_var: Color in PALETTE:
 		var base_col: Color = base_col_var
 		var hi: Color = base_col.lightened(0.34)
 		hi.a = 0.78
@@ -273,7 +273,7 @@ func _process(delta: float) -> void:
 			self.cell_reveal_delay[i] = float(self.cell_reveal_delay[i]) - delta
 			if float(self.cell_reveal_delay[i]) <= 0.0:
 				self.cell_reveal_delay[i] = 0.0
-				if int(self.states[i]) == CellState.CROSS:
+				if self.states[i] == CellState.CROSS:
 					self.cell_scales[i] = 0.35
 					self.cell_bounce_v[i] = 11.5
 					self._spawn_grass_puff(i, 3)
@@ -289,7 +289,7 @@ func _process(delta: float) -> void:
 				self.domino_sfx_queue.remove_at(i)
 			i -= 1
 	if self.pointer_down and not self.is_dragging and not self.long_press_triggered and not self.is_solved and not self.is_input_locked:
-		if self.active_cell >= 0 and int(self.states[self.active_cell]) != CellState.WRONG_CROSS:
+		if self.active_cell >= 0 and self.states[self.active_cell] != CellState.WRONG_CROSS:
 			self.press_elapsed += delta
 			if self.press_elapsed >= LONG_PRESS_VISUAL_START:
 				need_dynamic = true
@@ -307,7 +307,7 @@ func _process(delta: float) -> void:
 			sc += vel * delta
 			self.cell_scales[i] = sc
 			self.cell_bounce_v[i] = vel
-			if int(self.states[i]) == CellState.MOLE:
+			if self.states[i] == CellState.MOLE:
 				need_dynamic = true
 			else:
 				need_terrain = true
@@ -397,7 +397,7 @@ func _gui_input(event: InputEvent) -> void:
 			var dist: float = mm.position.distance_to(self.pointer_start_pos)
 			if not self.is_dragging and dist >= DRAG_THRESHOLD:
 				self.is_dragging = true
-				var start_state: int = int(self.states[self.active_cell])
+				var start_state: CellState.Type = self.states[self.active_cell]
 				if start_state == CellState.CROSS:
 					self.drag_target_state = CellState.EMPTY
 				else:
@@ -411,7 +411,7 @@ func _gui_input(event: InputEvent) -> void:
 
 
 func _trigger_tap(cid: int) -> void:
-	var cur: int = int(self.states[cid])
+	var cur: CellState.Type = self.states[cid]
 	if cur == CellState.MOLE or cur == CellState.WRONG_CROSS:
 		self.cell_bounce_v[cid] = 6.5
 		self.sfx_requested.emit("ui_click", 0.05)
@@ -451,7 +451,7 @@ func _apply_drag_to_cell(cid: int) -> void:
 	if self.stroke_visited.has(cid):
 		return
 	self.stroke_visited[cid] = true
-	var cur: int = int(self.states[cid])
+	var cur: CellState.Type = self.states[cid]
 	if cur == CellState.MOLE or cur == CellState.WRONG_CROSS:
 		return
 	if cur != self.drag_target_state:
@@ -473,7 +473,7 @@ func _apply_drag_to_cell(cid: int) -> void:
 
 
 func _trigger_long_press(cid: int) -> void:
-	var cur: int = int(self.states[cid])
+	var cur: CellState.Type = self.states[cid]
 	if cur == CellState.WRONG_CROSS:
 		return
 	var changes: Array = []
@@ -513,7 +513,7 @@ func _trigger_long_press(cid: int) -> void:
 			var rid: int = int(self.regions[cid])
 			var scheduled_dists: Dictionary = {}
 			for i in range(0, self.coords.size()):
-				if i == cid or int(self.states[i]) != CellState.EMPTY:
+				if i == cid or self.states[i] != CellState.EMPTY:
 					continue
 				var v2: Vector2i = self.coords[i]
 				var s2: int = -int(v2.x) - int(v2.y)
@@ -531,7 +531,7 @@ func _trigger_long_press(cid: int) -> void:
 						self.domino_sfx_queue.append({"delay": delay_sec, "pitch": COMBO_PITCHES[p_idx]})
 	self.undo_stack.append(changes)
 	var had_new_conflict: bool = self._update_conflicts()
-	if int(self.states[cid]) == CellState.MOLE:
+	if self.states[cid] == CellState.MOLE:
 		if had_new_conflict:
 			self.mistake_occurred.emit()
 			self._vibrate(48, 240)
@@ -555,9 +555,10 @@ func undo() -> bool:
 	while i >= 0:
 		var item: Dictionary = changes[i]
 		var cid: int = int(item["cid"])
-		if int(self.states[cid]) == CellState.WRONG_CROSS:
+		if self.states[cid] == CellState.WRONG_CROSS:
 			continue
-		self.states[cid] = int(item["prev"])
+		var prev: CellState.Type = item["prev"]
+		self.states[cid] = prev
 		self.cell_reveal_delay[cid] = 0.0
 		self.cell_scales[cid] = 0.8
 		self.cell_bounce_v[cid] = 5.0
@@ -574,7 +575,7 @@ func clear_normal_crosses() -> bool:
 		return false
 	var changes: Array = []
 	for i in range(0, self.coords.size()):
-		if int(self.states[i]) == CellState.CROSS:
+		if self.states[i] == CellState.CROSS:
 			changes.append({"cid": i, "prev": CellState.CROSS})
 			self.states[i] = CellState.EMPTY
 			self.cell_reveal_delay[i] = 0.0
@@ -596,7 +597,7 @@ func _update_conflicts() -> bool:
 	var moles: Array[int] = []
 	for i in range(0, self.coords.size()):
 		self.conflicts[i] = false
-		if int(self.states[i]) == CellState.MOLE:
+		if self.states[i] == CellState.MOLE:
 			moles.append(i)
 	var any_conflict: bool = false
 	for i in range(0, moles.size()):
@@ -621,15 +622,15 @@ func _cells_share_constraint(a: int, b: int) -> bool:
 
 
 func _has_any_conflict() -> bool:
-	for c in self.conflicts:
+	for c: bool in self.conflicts:
 		if c:
 			return true
 	return false
 
 
 func _has_any_mole() -> bool:
-	for st in self.states:
-		if int(st) == CellState.MOLE:
+	for st: CellState.Type in self.states:
+		if st == CellState.MOLE:
 			return true
 	return false
 
@@ -639,7 +640,7 @@ func _emit_region_status() -> void:
 	status.resize(self.num_moles)
 	status.fill(0)
 	for i in range(0, self.coords.size()):
-		if int(self.states[i]) == CellState.MOLE:
+		if self.states[i] == CellState.MOLE:
 			var rid: int = int(self.regions[i])
 			if self.conflicts[i]:
 				status[rid] = 2
@@ -652,8 +653,8 @@ func _check_win() -> void:
 	if self._has_any_conflict():
 		return
 	var mole_count: int = 0
-	for st in self.states:
-		if int(st) == CellState.MOLE:
+	for st: CellState.Type in self.states:
+		if st == CellState.MOLE:
 			mole_count += 1
 	if mole_count == self.num_moles:
 		self.is_solved = true
@@ -913,7 +914,7 @@ func _draw_terrain(c: Control) -> void:
 	for i in range(0, self.coords.size()):
 		var center: Vector2 = self.cached_centers[i]
 		var rid: int = int(self.regions[i]) % PALETTE.size()
-		var st: int = int(self.states[i])
+		var st: CellState.Type = self.states[i]
 		var sc: float = float(self.cell_scales[i])
 		var is_trampled: bool = st == CellState.CROSS and float(self.cell_reveal_delay[i]) <= 0.0
 		var is_rock: bool = st == CellState.WRONG_CROSS
@@ -1054,10 +1055,10 @@ func _draw_dynamic(c: Control) -> void:
 	var tile_diam: float = h * SQRT3
 	var charging_cid: int = -1
 	var charge_progress: float = 0.0
-	if self.pointer_down and not self.is_dragging and not self.long_press_triggered and self.active_cell >= 0 and self.press_elapsed >= LONG_PRESS_VISUAL_START and int(self.states[self.active_cell]) != CellState.WRONG_CROSS:
+	if self.pointer_down and not self.is_dragging and not self.long_press_triggered and self.active_cell >= 0 and self.press_elapsed >= LONG_PRESS_VISUAL_START and self.states[self.active_cell] != CellState.WRONG_CROSS:
 		charging_cid = self.active_cell
 		charge_progress = clampf((self.press_elapsed - LONG_PRESS_VISUAL_START) / (LONG_PRESS_DURATION - LONG_PRESS_VISUAL_START), 0.0, 1.0)
-	var charging_non_mole_cid: int = charging_cid if charging_cid >= 0 and int(self.states[charging_cid]) != CellState.MOLE else -1
+	var charging_non_mole_cid: int = charging_cid if charging_cid >= 0 and self.states[charging_cid] != CellState.MOLE else -1
 	for i in range(0, self.coords.size()):
 		if self.conflicts[i]:
 			var alpha: float = 0.25 + 0.22 * sin(self.pulse_time * 7.0)
@@ -1067,7 +1068,7 @@ func _draw_dynamic(c: Control) -> void:
 			ring.append(poly[0])
 			c.draw_polyline(ring, Color(ERROR_COLOR.r, ERROR_COLOR.g, ERROR_COLOR.b, 0.92), 3.0, true)
 	for i in range(0, self.coords.size()):
-		if int(self.states[i]) != CellState.MOLE:
+		if self.states[i] != CellState.MOLE:
 			continue
 		var center: Vector2 = self.cached_centers[i]
 		var sc: float = float(self.cell_scales[i])
@@ -1114,7 +1115,7 @@ func _draw_dynamic(c: Control) -> void:
 		c.draw_texture_rect(self.tex_mole_panic, dst, false)
 	if charging_cid >= 0:
 		var cc: Vector2 = self.cached_centers[charging_cid]
-		if int(self.states[charging_cid]) != CellState.MOLE and self.tex_dirt_mound != null:
+		if self.states[charging_cid] != CellState.MOLE and self.tex_dirt_mound != null:
 			var shake_amp: float = 1.8 + charge_progress * 3.2
 			var shake_offset: Vector2 = Vector2(sin(self.pulse_time * 55.0) * shake_amp, cos(self.pulse_time * 47.0) * shake_amp * 0.5)
 			var mound_sz: float = tile_diam * (0.42 + 0.38 * charge_progress)

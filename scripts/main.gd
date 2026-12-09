@@ -16,8 +16,8 @@ const MOLE_QUOTES: Array[String] = ["3方向の直線に1匹ずつ\nモグラが
 
 var stats: StatsManager = null
 var sfx: SoundManager = null
-var current_screen: int = Screen.SPLASH
-var current_mode: int = GameMode.FREE
+var current_screen: Screen.Type = Screen.SPLASH
+var current_mode: GameMode.Type = GameMode.FREE
 var current_hex_radius: int = 3
 var current_stage_id: int = 1
 var current_daily_key: String = ""
@@ -157,7 +157,7 @@ func _process(delta: float) -> void:
 		var bob: float = sin(self.title_anim_time * 3.1) * 4.5
 		self.title_mole_rect.position.y = self.title_mole_base_y + bob + self.title_mole_jump_y
 	if self.current_screen == Screen.STAGES and self.stages_scroll != null and self.hex_stage_map != null:
-		var active_b = self.hex_stage_map.get_active_biome_for_scroll(float(self.stages_scroll.scroll_vertical))
+		var active_b: int = self.hex_stage_map.get_active_biome_for_scroll(float(self.stages_scroll.scroll_vertical))
 		if active_b != self.stage_active_biome:
 			self._refresh_stage_tier_tabs(active_b)
 	if self.current_screen == Screen.GAME and self.timer_running and not self.is_generating:
@@ -275,17 +275,17 @@ func _build_root_ui() -> void:
 func _draw_cover_texture(c: Control, tex: Texture2D, top_crop_ratio: float = 0.0, v_align: float = 0.5) -> void:
 	if tex == null:
 		return
-	var ts = tex.get_size()
+	var ts: Vector2 = tex.get_size()
 	if ts.x <= 0.0 or ts.y <= 0.0 or c.size.x <= 0.0 or c.size.y <= 0.0:
 		return
 	var shift_y: float = c.size.y * top_crop_ratio
 	var avail_w: float = c.size.x
 	var avail_h: float = c.size.y + shift_y
 	var scale_f: float = maxf(avail_w / ts.x, avail_h / ts.y)
-	var draw_w = ts.x * scale_f
-	var draw_h = ts.y * scale_f
-	var dx = (avail_w - draw_w) * 0.5
-	var dy = -shift_y + (avail_h - draw_h) * v_align
+	var draw_w: float = ts.x * scale_f
+	var draw_h: float = ts.y * scale_f
+	var dx: float = (avail_w - draw_w) * 0.5
+	var dy: float = -shift_y + (avail_h - draw_h) * v_align
 	c.draw_texture_rect(tex, Rect2(dx, dy, draw_w, draw_h), false)
 
 
@@ -429,7 +429,7 @@ func _draw_splash_emblem(c: Control) -> void:
 	var out_w: PackedVector2Array = pts.duplicate()
 	out_w.append(pts[0])
 	c.draw_polyline(out_w, Color.WHITE, 6.5, true)
-	for pt in pts:
+	for pt: Vector2 in pts:
 		c.draw_circle(pt, 3.2, Color.WHITE)
 	var in_pts: PackedVector2Array = _make_hex_pts(center, r - 8.0)
 	var in_out: PackedVector2Array = in_pts.duplicate()
@@ -437,7 +437,7 @@ func _draw_splash_emblem(c: Control) -> void:
 	c.draw_polyline(in_out, Color("#6B4C3B"), 3.0, true)
 	var oval: PackedVector2Array = PackedVector2Array()
 	for i in range(0, 28):
-		var a = TAU * float(i) / 28.0
+		var a: float = TAU * float(i) / 28.0
 		oval.append(center + Vector2(cos(a) * 48.0, sin(a) * 54.0 - 2.0))
 	c.draw_colored_polygon(oval, Color("#FFFDF9"))
 
@@ -448,7 +448,7 @@ func _play_splash_intro() -> void:
 	self.splash_content.pivot_offset = Vector2(202, 190)
 	self.splash_content.scale = Vector2(0.86, 0.86)
 	self.splash_content.modulate.a = 0.0
-	var tw = self.create_tween().set_parallel(true)
+	var tw: Tween = self.create_tween().set_parallel(true)
 	tw.tween_property(self.splash_content, "scale", Vector2.ONE, 0.48).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	tw.tween_property(self.splash_content, "modulate:a", 1.0, 0.34).set_ease(Tween.EASE_OUT)
 
@@ -596,7 +596,7 @@ func _build_title_view() -> void:
 func _sync_title_diorama_positions() -> void:
 	if self.hex_cluster_picker == null or self.hex_cluster_picker.size.x <= 0.0 or self.hex_cluster_picker.size.y <= 0.0:
 		return
-	var m = self.hex_cluster_picker.get_layout_metrics()
+	var m: Dictionary = self.hex_cluster_picker.get_layout_metrics()
 	var s: float = float(m["s"])
 	var mc: Vector2 = m["mole_center"]
 	var mole_px: float = 72.0 * s
@@ -609,10 +609,10 @@ func _sync_title_diorama_positions() -> void:
 		self.title_mole_rect.pivot_offset = Vector2(mole_px * 0.5, mole_px * 0.85)
 	if self.title_bubble_anchor != null:
 		self.title_bubble_anchor.reset_size()
-		var bsz = self.title_bubble_anchor.get_combined_minimum_size()
+		var bsz: Vector2 = self.title_bubble_anchor.get_combined_minimum_size()
 		var max_x: float = maxf(4.0, self.hex_cluster_picker.size.x - bsz.x - 6.0)
 		var bx: float = clampf(mc.x - bsz.x * 0.5, 4.0, max_x)
-		var by = mc.y - mole_px * 0.5 - bsz.y - 4.0 * s
+		var by: float = mc.y - mole_px * 0.5 - bsz.y - 4.0 * s
 		self.title_bubble_anchor.position = Vector2(bx, by)
 		self.title_bubble_anchor.size = bsz
 	if self.title_home_bg != null:
@@ -631,20 +631,20 @@ func _draw_home_meadow_bg(c: Control) -> void:
 	c.draw_polygon(bot_pts, PackedColorArray([Color("#C3E799"), Color("#C3E799"), Color("#97CD68"), Color("#97CD68")]))
 	if self.tex_home_bg == null:
 		return
-	var ts = self.tex_home_bg.get_size()
+	var ts: Vector2 = self.tex_home_bg.get_size()
 	if ts.x <= 0.0 or ts.y <= 0.0:
 		return
 	var draw_w: float = w * 1.10
-	var draw_h = draw_w * (ts.y / ts.x)
+	var draw_h: float = draw_w * (ts.y / ts.x)
 	var dx: float = (w - draw_w) * 0.5
 	var horizon_y: float = h * 0.36
 	if self.hex_cluster_picker != null and self.hex_cluster_picker.size.y > 0.0:
-		var m = self.hex_cluster_picker.get_layout_metrics()
+		var m: Dictionary = self.hex_cluster_picker.get_layout_metrics()
 		horizon_y = self.hex_cluster_picker.global_position.y - c.global_position.y + float(m["house_horizon_y"])
-	var dy = horizon_y - draw_h * 0.515
+	var dy: float = horizon_y - draw_h * 0.515
 	dy = minf(dy, 0.0)
 	c.draw_texture_rect(self.tex_home_bg, Rect2(dx, dy, draw_w, draw_h), false)
-	var img_bot = dy + draw_h
+	var img_bot: float = dy + draw_h
 	if img_bot < h:
 		var fade_top: float = maxf(0.0, img_bot - 120.0)
 		var f_pts: PackedVector2Array = PackedVector2Array([Vector2(0, fade_top), Vector2(w, fade_top), Vector2(w, img_bot + 2.0), Vector2(0, img_bot + 2.0)])
@@ -812,10 +812,10 @@ func _on_title_mole_tapped() -> void:
 		self.title_speech_lbl.text = str(MOLE_QUOTES[self.title_mole_quote_idx])
 		self.call_deferred("_sync_title_diorama_positions")
 	if self.title_mole_rect != null:
-		var tw = self.create_tween()
+		var tw: Tween = self.create_tween()
 		tw.tween_property(self, "title_mole_jump_y", -22.0, 0.14).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 		tw.tween_property(self, "title_mole_jump_y", 0.0, 0.22).set_trans(Tween.TRANS_BOUNCE).set_ease(Tween.EASE_OUT)
-		var stw = self.create_tween()
+		var stw: Tween = self.create_tween()
 		stw.tween_property(self.title_mole_rect, "scale", Vector2(1.12, 0.90), 0.07)
 		stw.tween_property(self.title_mole_rect, "scale", Vector2(0.94, 1.12), 0.10)
 		stw.tween_property(self.title_mole_rect, "scale", Vector2.ONE, 0.16).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
@@ -850,11 +850,11 @@ func _make_icon_ctrl(icon_name: String, col: Color, sz: Vector2) -> Control:
 
 
 func _refresh_title_ui() -> void:
-	var cleared_cnt = self.stats.get_stages_cleared_count()
-	var streak = self.stats.get_daily_streak()
+	var cleared_cnt: int = self.stats.get_stages_cleared_count()
+	var streak: int = self.stats.get_daily_streak()
 	var today_disp: String = StatsManager.get_today_display()
 	var next_stage: int = self._get_next_uncleared_stage_id()
-	var daily_cleared = self.stats.is_today_daily_cleared()
+	var daily_cleared: bool = self.stats.is_today_daily_cleared()
 	if self.title_stage_pill_lbl != null:
 		self.title_stage_pill_lbl.text = "%d / %d" % [cleared_cnt, StatsManager.TOTAL_STAGES]
 	if self.title_streak_pill_lbl != null:
@@ -1038,7 +1038,7 @@ func _scroll_stages_to_biome(biome_idx: int) -> void:
 	if self.hex_stage_map == null:
 		return
 	self._refresh_stage_tier_tabs(biome_idx)
-	var target_y = self.hex_stage_map.get_biome_scroll_y(biome_idx)
+	var target_y: float = self.hex_stage_map.get_biome_scroll_y(biome_idx)
 	self._scroll_stages_to_y(target_y, true)
 
 
@@ -1062,7 +1062,7 @@ func _open_stages_screen() -> void:
 
 
 func _rebuild_stages_grid() -> void:
-	var cleared_cnt = self.stats.get_stages_cleared_count()
+	var cleared_cnt: int = self.stats.get_stages_cleared_count()
 	if self.stages_progress_lbl != null:
 		self.stages_progress_lbl.text = "%d / %d" % [cleared_cnt, StatsManager.TOTAL_STAGES]
 	if self.hex_stage_map != null:
@@ -1189,16 +1189,16 @@ func _build_daily_calendar_view() -> void:
 	self.cal_prog_fill_ctrl = Control.new()
 	self.cal_prog_fill_ctrl.custom_minimum_size = Vector2(0, 14)
 	self.cal_prog_fill_ctrl.draw.connect(func() -> void:
-		var w = self.cal_prog_fill_ctrl.size.x
-		var h = self.cal_prog_fill_ctrl.size.y
-		var r = h * 0.5
+		var w: float = self.cal_prog_fill_ctrl.size.x
+		var h: float = self.cal_prog_fill_ctrl.size.y
+		var r: float = h * 0.5
 		self.cal_prog_fill_ctrl.draw_circle(Vector2(r, r), r, Color("#EFE6D9"))
 		self.cal_prog_fill_ctrl.draw_circle(Vector2(w - r, r), r, Color("#EFE6D9"))
 		self.cal_prog_fill_ctrl.draw_rect(Rect2(r, 0, maxf(0.0, w - h), h), Color("#EFE6D9"))
 		var pad: float = 2.5
-		var fh = h - pad * 2.0
-		var fr = fh * 0.5
-		var fw = (w - pad * 2.0) * clampf(self.cal_prog_ratio, 0.0, 1.0)
+		var fh: float = h - pad * 2.0
+		var fr: float = fh * 0.5
+		var fw: float = (w - pad * 2.0) * clampf(self.cal_prog_ratio, 0.0, 1.0)
 		if fw > 2.0:
 			var fill_c: Color = Color("#55B386")
 			var end_x: float = maxf(pad + fr, pad + fw - fr)
@@ -1397,9 +1397,9 @@ func _refresh_daily_calendar_month(pre_stamp: bool = false) -> void:
 	if self.cal_next_month_btn != null:
 		self.cal_next_month_btn.disabled = self.cal_view_year > ty or self.cal_view_year == ty and self.cal_view_month >= tm
 	var days_in_m: int = StatsManager.get_days_in_month(self.cal_view_year, self.cal_view_month)
-	var m_clears = self.stats.get_month_clear_count(self.cal_view_year, self.cal_view_month)
+	var m_clears: int = self.stats.get_month_clear_count(self.cal_view_year, self.cal_view_month)
 	var was_first: bool = bool(self.cal_celebrate_summary.get("was_first_clear", false))
-	var shown_clears = maxi(0, m_clears - 1) if pre_stamp and was_first else m_clears
+	var shown_clears: int = maxi(0, m_clears - 1) if pre_stamp and was_first else m_clears
 	self._update_calendar_progress_ui(shown_clears, days_in_m, false)
 	self._update_calendar_streak_ui(false)
 	self._refresh_daily_calendar_detail()
@@ -1425,7 +1425,7 @@ func _update_calendar_progress_ui(clears: int, days_in_m: int, show_plus_one: bo
 
 
 func _update_calendar_streak_ui(glow: bool) -> void:
-	var streak = self.stats.get_daily_streak()
+	var streak: int = self.stats.get_daily_streak()
 	if self.cal_streak_lbl != null:
 		self.cal_streak_lbl.text = "%d日連続!" % [streak] if glow and streak > 0 else "%d日連続" % [streak]
 		self.cal_streak_lbl.add_theme_color_override("font_color", Color("#9A5512") if glow else TEXT_DARK)
@@ -1444,7 +1444,7 @@ func _refresh_daily_calendar_detail() -> void:
 	var dow: int = StatsManager.get_weekday(self.cal_view_year, self.cal_view_month, self.cal_selected_day)
 	var dow_s: String = str(HexCalendarView.WEEKDAY_LABELS[clampi(dow, 0, 6)])
 	var date_key: String = StatsManager.make_date_key(self.cal_view_year, self.cal_view_month, self.cal_selected_day)
-	var rec = self.stats.get_daily_record(date_key)
+	var rec: Dictionary = self.stats.get_daily_record(date_key)
 	var is_cleared: bool = not rec.is_empty()
 	if self.cal_celebrate_mode:
 		var card_sb: StyleBoxFlat = self._make_pill_style(Color("#FFFBF0"), 22, true, Color("#FFD84D"), 3)
@@ -1509,13 +1509,13 @@ func _on_calendar_stamp_landed(_year: int, _month: int, _day: int) -> void:
 	if self.hex_board_view != null and self.hex_board_view.haptics_enabled:
 		HapticsHelper.vibrate(48, 230)
 	var days_in_m: int = StatsManager.get_days_in_month(self.cal_view_year, self.cal_view_month)
-	var m_clears = self.stats.get_month_clear_count(self.cal_view_year, self.cal_view_month)
+	var m_clears: int = self.stats.get_month_clear_count(self.cal_view_year, self.cal_view_month)
 	var was_first: bool = bool(self.cal_celebrate_summary.get("was_first_clear", false))
 	var start_ratio: float = self.cal_prog_ratio
 	var target_ratio: float = float(m_clears) / float(maxi(1, days_in_m))
 	self._update_calendar_progress_ui(m_clears, days_in_m, was_first)
 	self.cal_prog_ratio = start_ratio
-	var tw = self.create_tween()
+	var tw: Tween = self.create_tween()
 	tw.tween_method(func(val: float) -> void:
 		self.cal_prog_ratio = val
 		if self.cal_prog_fill_ctrl != null:
@@ -1524,12 +1524,12 @@ func _on_calendar_stamp_landed(_year: int, _month: int, _day: int) -> void:
 	if self.cal_streak_panel != null:
 		self.cal_streak_panel.pivot_offset = self.cal_streak_panel.size * 0.5
 		self.cal_streak_panel.scale = Vector2(1.24, 1.24)
-		var stw = self.create_tween()
+		var stw: Tween = self.create_tween()
 		stw.tween_property(self.cal_streak_panel, "scale", Vector2.ONE, 0.34).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	if self.cal_detail_card != null:
 		self.cal_detail_card.pivot_offset = self.cal_detail_card.size * 0.5
 		self.cal_detail_card.scale = Vector2(1.05, 1.05)
-		var ctw = self.create_tween()
+		var ctw: Tween = self.create_tween()
 		ctw.tween_property(self.cal_detail_card, "scale", Vector2.ONE, 0.30).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 
@@ -1673,7 +1673,7 @@ func _build_game_view() -> void:
 	self.hex_guide_btns.clear()
 	self.hex_guide_icons.clear()
 	var axis_order: Array[int] = [0, 2, 1]
-	for ax_idx_var in axis_order:
+	for ax_idx_var: int in axis_order:
 		var ax_idx: int = int(ax_idx_var)
 		var gbtn: Button = Button.new()
 		gbtn.custom_minimum_size = Vector2(68, 38)
@@ -1822,7 +1822,7 @@ func _build_footer_icon_content(btn: Button, caption: String, draw_fn: Callable,
 	return {"icon": icon, "label": lbl}
 
 
-func _switch_screen(target: int, animate: bool = true) -> void:
+func _switch_screen(target: Screen.Type, animate: bool = true) -> void:
 	self._close_modals()
 	self.current_screen = target
 	if target != Screen.GAME:
@@ -1830,7 +1830,7 @@ func _switch_screen(target: int, animate: bool = true) -> void:
 	var views: Array = [[Screen.SPLASH, self.splash_view], [Screen.TITLE, self.title_view], [Screen.STAGES, self.stages_view], [Screen.DAILY_CALENDAR, self.daily_calendar_view], [Screen.GAME, self.game_view]]
 	for pair_var in views:
 		var pair: Array = pair_var
-		var k: int = int(pair[0])
+		var k: Screen.Type = pair[0]
 		var v: Control = pair[1]
 		if v == null:
 			continue
@@ -1839,7 +1839,7 @@ func _switch_screen(target: int, animate: bool = true) -> void:
 			if animate:
 				v.modulate.a = 0.0
 				v.position.y = 14.0
-				var tw = self.create_tween().set_parallel(true)
+				var tw: Tween = self.create_tween().set_parallel(true)
 				tw.tween_property(v, "modulate:a", 1.0, 0.22).set_ease(Tween.EASE_OUT)
 				tw.tween_property(v, "position:y", 0.0, 0.24).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 			else:
@@ -2047,7 +2047,7 @@ func _refresh_mistake_badge(animate: bool = false) -> void:
 	if animate:
 		self.mistake_badge.pivot_offset = self.mistake_badge.size * 0.5
 		self.mistake_badge.scale = Vector2(1.28, 1.28)
-		var tw = self.create_tween()
+		var tw: Tween = self.create_tween()
 		tw.tween_property(self.mistake_badge, "scale", Vector2.ONE, 0.25).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 
@@ -2057,7 +2057,7 @@ func _on_correct_mole_placed(region_id: int) -> void:
 		var slot: Control = slots[region_id]
 		slot.pivot_offset = slot.size * 0.5
 		slot.scale = Vector2(1.45, 1.45)
-		var tw = self.create_tween()
+		var tw: Tween = self.create_tween()
 		tw.tween_property(slot, "scale", Vector2.ONE, 0.32).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 
@@ -2153,7 +2153,7 @@ func _create_modal_shell(title_text: String, close_on_backdrop: bool = true) -> 
 	center.add_child(card)
 	card.scale = Vector2(0.88, 0.88)
 	card.modulate.a = 0.0
-	var tw = self.create_tween().set_parallel(true)
+	var tw: Tween = self.create_tween().set_parallel(true)
 	tw.tween_property(card, "scale", Vector2.ONE, 0.22).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	tw.tween_property(card, "modulate:a", 1.0, 0.16)
 	var vbox: VBoxContainer = VBoxContainer.new()
@@ -2171,9 +2171,9 @@ func _create_modal_shell(title_text: String, close_on_backdrop: bool = true) -> 
 
 func _show_hex_size_modal(start_immediately: bool) -> void:
 	var vbox: VBoxContainer = self._create_modal_shell("草原サイズをえらぶ")
-	for rad_var in AVAILABLE_HEX_RADII:
+	for rad_var: int in AVAILABLE_HEX_RADII:
 		var rad: int = int(rad_var)
-		var st = self.stats.get_hex_stats(rad)
+		var st: Dictionary = self.stats.get_hex_stats(rad)
 		var best_str: String = StatsManager.format_time(float(st.get("best_time", -1.0)))
 		var clears: int = int(st.get("clears", 0))
 		var btn: Button = Button.new()
@@ -2436,10 +2436,10 @@ func _show_stats_modal() -> void:
 	free_head.add_theme_font_size_override("font_size", 13)
 	free_head.add_theme_color_override("font_color", TEXT_MUTED)
 	vbox.add_child(free_head)
-	for rad_var in AVAILABLE_HEX_RADII:
+	for rad_var: int in AVAILABLE_HEX_RADII:
 		var rad: int = int(rad_var)
-		var st = self.stats.get_hex_stats(rad)
-		var avg = self.stats.get_hex_average_recent(rad)
+		var st: Dictionary = self.stats.get_hex_stats(rad)
+		var avg: float = self.stats.get_hex_average_recent(rad)
 		var row_panel: PanelContainer = PanelContainer.new()
 		row_panel.add_theme_stylebox_override("panel", self._make_pill_style(CARD_COLOR, 14, false))
 		vbox.add_child(row_panel)

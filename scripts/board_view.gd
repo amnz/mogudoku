@@ -34,7 +34,7 @@ var pointer_start_pos: Vector2 = Vector2.ZERO
 var active_cell: Vector2i = Vector2i(-1, -1)
 var press_elapsed: float = 0.0
 var is_dragging: bool = false
-var drag_target_state: int = CellState.CROSS
+var drag_target_state: CellState.Type = CellState.CROSS
 var long_press_triggered: bool = false
 var current_stroke_undo: Array = []
 var stroke_visited: Dictionary = {}
@@ -108,7 +108,7 @@ func _process(delta: float) -> void:
 			self.wrong_flash_cell = Vector2i(-1, -1)
 		needs_redraw = true
 	if self.pointer_down and not self.is_dragging and not self.long_press_triggered and not self.is_solved and not self.is_input_locked:
-		if self.active_cell.x >= 0 and int(self.states[self.active_cell.x][self.active_cell.y]) != CellState.WRONG_CROSS:
+		if self.active_cell.x >= 0 and self.states[self.active_cell.x][self.active_cell.y] != CellState.WRONG_CROSS:
 			self.press_elapsed += delta
 			if self.press_elapsed >= LONG_PRESS_VISUAL_START:
 				needs_redraw = true
@@ -202,7 +202,7 @@ func _gui_input(event: InputEvent) -> void:
 		var dist: float = mm.position.distance_to(self.pointer_start_pos)
 		if not self.is_dragging and dist >= DRAG_THRESHOLD:
 			self.is_dragging = true
-			var start_state: int = int(self.states[self.active_cell.x][self.active_cell.y])
+			var start_state: CellState.Type = self.states[self.active_cell.x][self.active_cell.y]
 			if start_state == CellState.CROSS:
 				self.drag_target_state = CellState.EMPTY
 			else:
@@ -216,7 +216,7 @@ func _gui_input(event: InputEvent) -> void:
 
 
 func _trigger_tap(cell: Vector2i) -> void:
-	var cur: int = int(self.states[cell.x][cell.y])
+	var cur: CellState.Type = self.states[cell.x][cell.y]
 	if cur == CellState.MOLE or cur == CellState.WRONG_CROSS:
 		self.cell_bounce_v[cell.x][cell.y] = 5.0
 		self.sfx_requested.emit("ui_click", 0.05)
@@ -235,7 +235,7 @@ func _apply_drag_to_cell(cell: Vector2i) -> void:
 	if self.stroke_visited.has(cell):
 		return
 	self.stroke_visited[cell] = true
-	var cur: int = int(self.states[cell.x][cell.y])
+	var cur: CellState.Type = self.states[cell.x][cell.y]
 	if cur == CellState.MOLE or cur == CellState.WRONG_CROSS:
 		return
 	if cur != self.drag_target_state:
@@ -251,7 +251,7 @@ func _apply_drag_to_cell(cell: Vector2i) -> void:
 
 
 func _trigger_long_press(cell: Vector2i) -> void:
-	var cur: int = int(self.states[cell.x][cell.y])
+	var cur: CellState.Type = self.states[cell.x][cell.y]
 	if cur == CellState.WRONG_CROSS:
 		return
 	var changes: Array = []
@@ -288,7 +288,7 @@ func _trigger_long_press(cell: Vector2i) -> void:
 				for cc in range(0, self.board_size):
 					if rr == r and cc == c:
 						continue
-					if int(self.states[rr][cc]) != CellState.EMPTY:
+					if self.states[rr][cc] != CellState.EMPTY:
 						continue
 					var same_line: bool = rr == r or cc == c
 					var same_reg: bool = int(self.regions[rr][cc]) == rid
@@ -300,7 +300,7 @@ func _trigger_long_press(cell: Vector2i) -> void:
 						self.cell_bounce_v[rr][cc] = 6.0
 	self.undo_stack.append(changes)
 	var had_new_conflict: bool = self._update_conflicts()
-	if int(self.states[cell.x][cell.y]) == CellState.MOLE:
+	if self.states[cell.x][cell.y] == CellState.MOLE:
 		if had_new_conflict:
 			self.mistake_occurred.emit()
 			self._vibrate(45)
@@ -323,9 +323,10 @@ func undo() -> bool:
 	while i >= 0:
 		var item: Dictionary = changes[i]
 		var pos: Vector2i = item["pos"]
-		if int(self.states[pos.x][pos.y]) == CellState.WRONG_CROSS:
+		if self.states[pos.x][pos.y] == CellState.WRONG_CROSS:
 			continue
-		self.states[pos.x][pos.y] = int(item["prev"])
+		var prev: CellState.Type = item["prev"]
+		self.states[pos.x][pos.y] = prev
 		self.cell_scales[pos.x][pos.y] = 0.8
 		self.cell_bounce_v[pos.x][pos.y] = 5.0
 		i -= 1
@@ -342,7 +343,7 @@ func clear_normal_crosses() -> bool:
 	var changes: Array = []
 	for r in range(0, self.board_size):
 		for c in range(0, self.board_size):
-			if int(self.states[r][c]) == CellState.CROSS:
+			if self.states[r][c] == CellState.CROSS:
 				changes.append({"pos": Vector2i(r, c), "prev": CellState.CROSS})
 				self.states[r][c] = CellState.EMPTY
 	if changes.is_empty():
@@ -373,7 +374,7 @@ func _update_conflicts() -> bool:
 	for r in range(0, self.board_size):
 		for c in range(0, self.board_size):
 			self.conflicts[r][c] = false
-			if int(self.states[r][c]) == CellState.MOLE:
+			if self.states[r][c] == CellState.MOLE:
 				moles.append(Vector2i(r, c))
 	var any_conflict: bool = false
 	for i in range(0, moles.size()):
@@ -405,7 +406,7 @@ func _emit_region_status() -> void:
 	status.fill(0)
 	for r in range(0, self.board_size):
 		for c in range(0, self.board_size):
-			if int(self.states[r][c]) == CellState.MOLE:
+			if self.states[r][c] == CellState.MOLE:
 				var rid: int = int(self.regions[r][c])
 				if bool(self.conflicts[r][c]):
 					status[rid] = 2
@@ -420,7 +421,7 @@ func _check_win() -> void:
 	var mole_count: int = 0
 	for r in range(0, self.board_size):
 		for c in range(0, self.board_size):
-			if int(self.states[r][c]) == CellState.MOLE:
+			if self.states[r][c] == CellState.MOLE:
 				mole_count += 1
 	if mole_count == self.board_size:
 		self.is_solved = true
@@ -526,7 +527,7 @@ func _draw() -> void:
 		for c in range(0, self.board_size):
 			var rect: Rect2 = self._get_cell_rect(r, c)
 			var center: Vector2 = rect.get_center()
-			var st: int = int(self.states[r][c])
+			var st: CellState.Type = self.states[r][c]
 			var sc: float = float(self.cell_scales[r][c])
 			var is_charging: bool = self.pointer_down and not self.is_dragging and not self.long_press_triggered and self.active_cell == Vector2i(r, c) and self.press_elapsed >= LONG_PRESS_VISUAL_START and st != CellState.WRONG_CROSS
 			var shake_offset: Vector2 = Vector2.ZERO

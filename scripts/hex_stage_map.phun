@@ -18,7 +18,7 @@ class HexStageMap extends Control
         [3, -1.5],
     ];
 
-    public const array BIOMES = [
+    #[Init([
         [
             'name' => 'エリア1  みどりの草原', 'short' => '入門', 'sub' => '幅5・1~3', 'width_lbl' => '幅5',
             'start' => 1, 'end' => 3,
@@ -47,7 +47,8 @@ class HexStageMap extends Control
             'bg_hex' => new Color('#F7CCD8'), 'open_edge' => new Color('#E2A6B5'),
             'text' => new Color('#632336'), 'pill_bg' => new Color('#C45774'), 'bg_tint' => new Color('#FCE2EA'),
         ],
-    ];
+    ])]
+    public const array BIOMES = [];
 
     public ?Font $font_bold = null;
     public ?Font $font_extrabold = null;
@@ -258,7 +259,7 @@ class HexStageMap extends Control
         $pts->resize(6);
         for ($i = 0; $i < 6; $i++) {
             $a = deg_to_rad(60.0 * (float) $i - 30.0);
-            $pts[$i] = $center + new Vector2(cos($a) * $rad, sin($a) * $rad);
+            $pts[$i] = $center->add(new Vector2(cos($a) * $rad, sin($a) * $rad));
         }
         return $pts;
     }
@@ -426,9 +427,9 @@ class HexStageMap extends Control
                 if ($h_hash % 4 === 0) {
                     /** @var Color $gcol */
                     $gcol = new Color($lip_col->r, $lip_col->g, $lip_col->b, 0.42);
-                    $this->draw_line($p + new Vector2(-7, 6), $p + new Vector2(-11, -7), $gcol, 2.4, true);
-                    $this->draw_line($p + new Vector2(0, 6), $p + new Vector2(0, -11), $gcol, 2.4, true);
-                    $this->draw_line($p + new Vector2(7, 6), $p + new Vector2(11, -6), $gcol, 2.4, true);
+                    $this->draw_line($p->add(new Vector2(-7, 6)), $p->add(new Vector2(-11, -7)), $gcol, 2.4, true);
+                    $this->draw_line($p->add(new Vector2(0, 6)), $p->add(new Vector2(0, -11)), $gcol, 2.4, true);
+                    $this->draw_line($p->add(new Vector2(7, 6)), $p->add(new Vector2(11, -6)), $gcol, 2.4, true);
                 } elseif ($h_hash % 5 === 1) {
                     $this->draw_circle($p, 6.2, new Color(1.0, 1.0, 1.0, 0.78));
                     $this->draw_circle($p, 2.8, new Color('#F7C948', 0.90));
@@ -476,7 +477,7 @@ class HexStageMap extends Control
                 for ($s = 0; $s <= $steps; $s++) {
                     $t = (float) $s / (float) $steps;
                     $u = 1.0 - $t;
-                    $curve_pts->append($u * $u * $pa + 2.0 * $u * $t * $ctrl + $t * $t * $pb);
+                    $curve_pts->append($pa->mul($u * $u)->add($ctrl->mul(2.0 * $u * $t))->add($pb->mul($t * $t)));
                 }
                 $this->draw_polyline($curve_pts, new Color(1.0, 1.0, 1.0, 0.88), 16.0, true);
                 if ($is_done) {
@@ -489,7 +490,7 @@ class HexStageMap extends Control
             } else {
                 /** @var Color $col */
                 $col = $is_done ? new Color('#5A9E8F', 0.45) : new Color('#C9B8A3', 0.45);
-                $this->draw_line($pa + new Vector2(0, 4), $pb + new Vector2(0, 4), $col, 16.0, true);
+                $this->draw_line($pa->add(new Vector2(0, 4)), $pb->add(new Vector2(0, 4)), $col, 16.0, true);
             }
         }
 
@@ -519,7 +520,7 @@ class HexStageMap extends Control
             $is_pressed = ($this->pressed_stage_id === $sid);
             $base_p = $this->_node_pos((float) $n['row'], (float) $n['col']);
             /** @var Vector2 $p */
-            $p = $base_p + ($is_pressed ? new Vector2(0.0, 5.0) : Vector2::ZERO);
+            $p = $base_p->add($is_pressed ? new Vector2(0.0, 5.0) : Vector2::ZERO);
 
             /** @var Color $fill_col */
             $fill_col = new Color('#FFFDF9');
@@ -564,12 +565,12 @@ class HexStageMap extends Control
 
             // Ground shadow
             if (!$is_pressed) {
-                $sh = self::_pointy_hex($base_p + new Vector2(0.0, 12.0), self::HEX_R - 3.0);
+                $sh = self::_pointy_hex($base_p->add(new Vector2(0.0, 12.0)), self::HEX_R - 3.0);
                 $this->draw_colored_polygon($sh, new Color(0.28, 0.18, 0.12, 0.15));
             }
 
             // 3D bottom lip
-            $lip = self::_pointy_hex($base_p + new Vector2(0.0, 7.5), self::HEX_R - 3.5);
+            $lip = self::_pointy_hex($base_p->add(new Vector2(0.0, 7.5)), self::HEX_R - 3.5);
             $this->draw_colored_polygon($lip, $lip_col);
 
             // Main hex face
@@ -578,7 +579,7 @@ class HexStageMap extends Control
 
             // Inner top sheen for cleared hexes
             if ($st === 'star' || $st === 'clear') {
-                $hi = self::_pointy_hex($p + new Vector2(0.0, -3.5), self::HEX_R - 14.5);
+                $hi = self::_pointy_hex($p->add(new Vector2(0.0, -3.5)), self::HEX_R - 14.5);
                 $this->draw_colored_polygon($hi, new Color(1.0, 1.0, 1.0, 0.22));
             }
 
@@ -631,7 +632,7 @@ class HexStageMap extends Control
             $pa = $this->_node_pos((float) $a['row'], (float) $a['col']);
             $pb = $this->_node_pos((float) $b['row'], (float) $b['col']);
             /** @var Vector2 $mid */
-            $mid = ($pa + $pb) * 0.5;
+            $mid = $pa->add($pb)->mul(0.5);
             $is_done = ((string) $a['state'] === 'star' || (string) $a['state'] === 'clear');
             /** @var GDDictionary<string, mixed> $bi */
             $bi = self::BIOMES[(int) $a['biome_idx']];

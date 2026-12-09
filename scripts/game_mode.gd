@@ -10,3 +10,16 @@ enum Type {
 const FREE := Type.FREE
 const STAGE := Type.STAGE
 const DAILY := Type.DAILY
+
+
+static func cases() -> Array[Type]:
+	return [FREE, STAGE, DAILY]
+
+
+static func from(value: int) -> Type:
+	assert(Type.values().has(value), "Invalid GameMode value: %s" % [value])
+	return value as Type
+
+
+static func try_from(value: int):
+	return value as Type if Type.values().has(value) else null

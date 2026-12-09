@@ -48,7 +48,7 @@ func setup_month(year: int, month: int, stats_mgr: StatsManager, sel_day: int = 
 	if stats_mgr != null:
 		for d in range(1, (days_cnt) + 1):
 			var k: String = StatsManager.make_date_key(year, month, d)
-			var rec = stats_mgr.get_daily_record(k)
+			var rec: Dictionary = stats_mgr.get_daily_record(k)
 			if not rec.is_empty():
 				var no_mis: bool = bool(rec.get("no_mistake", int(rec.get("mistakes", 1)) == 0))
 				self.day_records[d] = {
@@ -113,7 +113,7 @@ func _process(delta: float) -> void:
 	if not self.particles.is_empty():
 		needs_redraw = true
 		var alive: Array = []
-		for p_var in self.particles:
+		for p_var: Dictionary in self.particles:
 			var p: Dictionary = p_var
 			p["life"] = float(p["life"]) + delta
 			if float(p["life"]) < float(p["max_life"]):
@@ -140,7 +140,7 @@ func _grid_metrics() -> Dictionary:
 	num_rows = clampi(num_rows, 5, 6)
 	var pad_x: float = 8.0
 	var pad_bot: float = 8.0
-	var col_w = (self.size.x - pad_x * 2.0) / 7.0
+	var col_w: float = (self.size.x - pad_x * 2.0) / 7.0
 	var avail_h: float = maxf(60.0, self.size.y - header_h - pad_bot)
 	var row_h: float = avail_h / float(num_rows)
 	var hex_r: float = minf(col_w * 0.49, row_h * 0.45)
@@ -179,7 +179,7 @@ func _spawn_stamp_particles(d: int) -> void:
 	var c: Vector2 = self._day_center(d, m)
 	var cols: Array[Color] = [Color("#FFD84D"), Color("#FF8A4C"), Color("#62C088"), Color("#7DC4E8"), Color("#F5A3B7"), Color("#FFFFFF")]
 	for i in range(0, 24):
-		var ang = TAU * float(i) / 24.0 + randf_range(-0.14, 0.14)
+		var ang: float = TAU * float(i) / 24.0 + randf_range(-0.14, 0.14)
 		var spd: float = randf_range(85.0, 210.0)
 		self.particles.append({
 			"pos": c,
@@ -297,7 +297,7 @@ func _draw() -> void:
 		var rec: Dictionary = self.day_records.get(self.stamp_target_day, {})
 		var no_mis: bool = bool(rec.get("no_mistake", true))
 		self._draw_stamped_mole_hex(c, hex_r, self.stamp_target_day, no_mis, 1.0, f_extra)
-	for p_var in self.particles:
+	for p_var: Dictionary in self.particles:
 		var p: Dictionary = p_var
 		var a: float = 1.0 - clampf(float(p["life"]) / float(p["max_life"]), 0.0, 1.0)
 		var col: Color = p["col"]
@@ -382,7 +382,7 @@ func _draw_day_hex(c: Vector2, r: float, d: int, is_cleared: bool, no_mis: bool,
 		var sel_out: PackedVector2Array = sel_pts.duplicate()
 		sel_out.append(sel_pts[0])
 		self.draw_polyline(sel_out, Color("#F59E0B"), 4.2, true)
-		for pt in sel_pts:
+		for pt: Vector2 in sel_pts:
 			self.draw_circle(pt, 2.1, Color("#F59E0B"))
 
 
