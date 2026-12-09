@@ -1,0 +1,2 @@
+*.phun linguist-language=PHP
+scripts/*.gd linguist-generated=true
