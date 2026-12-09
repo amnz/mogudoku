@@ -152,6 +152,10 @@ class Main extends Control
 
     /** @var GDArray<Control> */
     public GDArray|array $hex_guide_icons = [];
+    public ?Button $memo_btn = null;
+    public ?Control $memo_icon = null;
+    public ?PanelContainer $board_card = null;
+    public ?Label $op_hint_lbl = null;
     public ?Button $mode_btn = null;
     public ?Label $mode_btn_lbl = null;
     public ?Label $timer_label = null;
@@ -2259,14 +2263,37 @@ class Main extends Control
             $this->hex_guide_icons->append($icon);
         }
 
+        // Thin vertical separator + Memo (pencil) toggle button beside 3-direction guides
+        $memo_sep_wrap = new CenterContainer();
+        $guide_hbox->add_child($memo_sep_wrap);
+        $memo_sep = new ColorRect();
+        $memo_sep->custom_minimum_size = new Vector2(2, 20);
+        $memo_sep->color = new Color('#DDD2C5');
+        $memo_sep_wrap->add_child($memo_sep);
+
+        $this->memo_btn = new Button();
+        $this->memo_btn->text = '';
+        $this->memo_btn->custom_minimum_size = new Vector2(56, 38);
+        $this->memo_btn->focus_mode = Control::FOCUS_NONE;
+        $this->memo_btn->pressed->connect(function (): void {
+            if ($this->hex_board_view !== null) {
+                $this->hex_board_view->toggle_memo_mode();
+            }
+        });
+        $guide_hbox->add_child($this->memo_btn);
+        $this->memo_icon = $this->_attach_centered_icon($this->memo_btn, 'pencil', function (): Color {
+            $is_on = ($this->hex_board_view !== null && $this->hex_board_view->memo_mode);
+            return $is_on ? Color::WHITE : self::TEXT_DARK;
+        }, new Vector2(20, 20));
+
         // Board Card
         $board_outer = new CenterContainer();
         $board_outer->size_flags_vertical = Control::SIZE_EXPAND_FILL;
         $vbox->add_child($board_outer);
 
-        $board_card = new PanelContainer();
-        $board_card->add_theme_stylebox_override('panel', $this->_make_pill_style(self::CARD_COLOR, 20, true));
-        $board_outer->add_child($board_card);
+        $this->board_card = new PanelContainer();
+        $this->board_card->add_theme_stylebox_override('panel', $this->_make_pill_style(self::CARD_COLOR, 20, true));
+        $board_outer->add_child($this->board_card);
 
         $this->hex_board_view = new HexBoardView();
         $this->hex_board_view->custom_minimum_size = new Vector2(468, 468);
@@ -2277,26 +2304,22 @@ class Main extends Control
         $this->hex_board_view->correct_mole_placed->connect($this->_on_correct_mole_placed(...));
         $this->hex_board_view->puzzle_solved->connect($this->_on_puzzle_solved(...));
         $this->hex_board_view->guide_axis_changed->connect($this->_on_hex_guide_axis_changed(...));
+        $this->hex_board_view->memo_mode_changed->connect($this->_on_memo_mode_changed(...));
         $this->hex_board_view->sfx_requested->connect(function (string $sfx_name, float $jitter): void {
             $this->sfx->play($sfx_name, $jitter);
         });
         $this->hex_board_view->sfx_pitched_requested->connect(function (string $sfx_name, float $pitch): void {
             $this->sfx->play_pitched($sfx_name, $pitch);
         });
-        $board_card->add_child($this->hex_board_view);
+        $this->board_card->add_child($this->hex_board_view);
         $this->_refresh_hex_guide_buttons(-1);
 
         // Operation Hint
-        $op_hint = new Label();
-        if (OS::has_feature('web') && !OS::has_feature('web_android') && !OS::has_feature('web_ios')) {
-            $op_hint->text = 'クリック/ドラッグ：草をふむ   ｜   長押し/右クリック：モグラ';
-        } else {
-            $op_hint->text = 'タップ / なぞる：草をふむ   ｜   長押し：モグラを引っこ抜く';
-        }
-        $op_hint->horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER;
-        $op_hint->add_theme_font_size_override('font_size', 12);
-        $op_hint->add_theme_color_override('font_color', self::TEXT_MUTED);
-        $vbox->add_child($op_hint);
+        $this->op_hint_lbl = new Label();
+        $this->op_hint_lbl->horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER;
+        $this->op_hint_lbl->add_theme_font_size_override('font_size', 12);
+        $vbox->add_child($this->op_hint_lbl);
+        $this->_refresh_memo_ui(false);
 
         // Footer (4 polished icon + caption action buttons)
         $footer = new HBoxContainer();
@@ -2330,7 +2353,9 @@ class Main extends Control
         });
         $footer->add_child($this->clear_x_btn);
         $clear_parts = $this->_build_footer_icon_content($this->clear_x_btn, '草もどし', function (Control $ctrl): void {
-            UiIcons::draw_icon($ctrl, 'grass_reset', self::ACCENT_GREEN->darkened(0.12));
+            /** @var Color $col */
+            $col = $this->clear_x_btn->disabled ? self::TEXT_MUTED->lerp(self::BG_COLOR, 0.45) : self::ACCENT_GREEN->darkened(0.12);
+            UiIcons::draw_icon($ctrl, 'grass_reset', $col);
         });
         $this->clear_x_icon = $clear_parts['icon'];
         $this->clear_x_lbl = $clear_parts['label'];
@@ -2592,8 +2617,61 @@ class Main extends Control
         $this->_refresh_mistake_badge(false);
         $this->_refresh_auto_x_button();
         $this->_rebuild_indicators((int) $puzzle['size']);
+        $this->_refresh_memo_ui(false);
         $this->_refresh_undo_button();
         $this->timer_running = true;
+    }
+
+    private function _on_memo_mode_changed(bool $enabled): void
+    {
+        $this->_refresh_memo_ui($enabled);
+        $this->_refresh_undo_button();
+    }
+
+    private function _refresh_memo_ui(bool $enabled): void
+    {
+        if ($this->memo_btn !== null) {
+            /** @var Color $bg */
+            $bg = $enabled ? self::ACCENT_ORANGE : self::CARD_COLOR;
+            /** @var Color $border_col */
+            $border_col = $enabled ? self::ACCENT_ORANGE->darkened(0.15) : new Color('#D9CEC2');
+            $this->_style_button($this->memo_btn, $bg, $enabled ? Color::WHITE : self::TEXT_DARK, 19, $border_col, 2);
+            if ($this->memo_icon !== null) {
+                $this->memo_icon->queue_redraw();
+            }
+        }
+        if ($this->board_card !== null) {
+            if ($enabled) {
+                $this->board_card->add_theme_stylebox_override('panel', $this->_make_pill_style(self::CARD_COLOR, 20, true, self::ACCENT_ORANGE, 3));
+            } else {
+                $this->board_card->add_theme_stylebox_override('panel', $this->_make_pill_style(self::CARD_COLOR, 20, true));
+            }
+        }
+        if ($this->op_hint_lbl !== null) {
+            $is_desktop_web = (OS::has_feature('web') && !OS::has_feature('web_android') && !OS::has_feature('web_ios'));
+            if ($enabled) {
+                $this->op_hint_lbl->text = $is_desktop_web
+                    ? 'メモ中：クリックで目印をつけ外し   ｜   もう一度鉛筆で解除'
+                    : 'メモ中：タップで目印をつけ外し   ｜   もう一度鉛筆で解除';
+                $this->op_hint_lbl->add_theme_color_override('font_color', self::ACCENT_ORANGE->darkened(0.18));
+            } else {
+                $this->op_hint_lbl->text = $is_desktop_web
+                    ? 'クリック/ドラッグ：草をふむ   ｜   長押し/右クリック：モグラ'
+                    : 'タップ / なぞる：草をふむ   ｜   長押し：モグラを引っこ抜く';
+                $this->op_hint_lbl->add_theme_color_override('font_color', self::TEXT_MUTED);
+            }
+        }
+        if ($this->clear_x_btn !== null) {
+            $this->clear_x_btn->disabled = $enabled;
+            /** @var Color $col */
+            $col = $enabled ? self::TEXT_MUTED->lerp(self::BG_COLOR, 0.45) : self::TEXT_DARK;
+            if ($this->clear_x_lbl !== null) {
+                $this->clear_x_lbl->add_theme_color_override('font_color', $col);
+            }
+            if ($this->clear_x_icon !== null) {
+                $this->clear_x_icon->queue_redraw();
+            }
+        }
     }
 
     private function _on_hex_guide_axis_changed(int $axis_idx): void
@@ -2736,7 +2814,7 @@ class Main extends Control
         if ($this->undo_btn === null || $this->hex_board_view === null) {
             return;
         }
-        $this->undo_btn->disabled = !$this->hex_board_view->can_undo();
+        $this->undo_btn->disabled = $this->hex_board_view->memo_mode || !$this->hex_board_view->can_undo();
         /** @var Color $col */
         $col = $this->undo_btn->disabled ? self::TEXT_MUTED->lerp(self::BG_COLOR, 0.45) : self::TEXT_DARK;
         if ($this->undo_lbl !== null) {

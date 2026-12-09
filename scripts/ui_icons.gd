@@ -43,6 +43,8 @@ static func draw_icon(ctrl: Control, icon_name: String, color: Color) -> void:
 		_draw_home(ctrl, c, s, color)
 	elif icon_name == "flame":
 		_draw_flame(ctrl, c, s, color)
+	elif icon_name == "pencil":
+		_draw_pencil(ctrl, c, s, color)
 
 
 static func _draw_round_line(ctrl: Control, a: Vector2, b: Vector2, col: Color, w: float) -> void:
@@ -255,3 +257,23 @@ static func _draw_flame(ctrl: Control, c: Vector2, s: float, col: Color) -> void
 	ctrl.draw_colored_polygon(outer, col)
 	var inner: PackedVector2Array = PackedVector2Array([c + Vector2(0.0, -s * 0.14), c + Vector2(s * 0.24, s * 0.30), c + Vector2(0.0, s * 0.58), c + Vector2(-s * 0.24, s * 0.30)])
 	ctrl.draw_colored_polygon(inner, Color("#FFE28A"))
+
+
+static func _draw_pencil(ctrl: Control, c: Vector2, s: float, col: Color) -> void:
+	var w: float = maxf(2.0, s * 0.20)
+	var dir: Vector2 = Vector2(0.70710678, -0.70710678)
+	var perp: Vector2 = Vector2(0.70710678, 0.70710678)
+	var half_w: float = s * 0.26
+	var tip: Vector2 = c + dir * (-s * 0.78)
+	var neck: Vector2 = c + dir * (-s * 0.34)
+	var cap: Vector2 = c + dir * (s * 0.42)
+	var top: Vector2 = c + dir * (s * 0.74)
+	var body: PackedVector2Array = PackedVector2Array([tip, neck + perp * -half_w, top + perp * -half_w, top + perp * half_w, neck + perp * half_w])
+	var fill: Color = Color(col.r, col.g, col.b, col.a * 0.20)
+	ctrl.draw_colored_polygon(body, fill)
+	var outline: PackedVector2Array = body.duplicate()
+	outline.append(body[0])
+	ctrl.draw_polyline(outline, col, w, true)
+	ctrl.draw_line(cap + perp * -half_w, cap + perp * half_w, col, w * 0.9, true)
+	ctrl.draw_line(neck + perp * -half_w, neck + perp * half_w, col, w * 0.85, true)
+	ctrl.draw_circle(tip.lerp(neck, 0.22), maxf(1.6, s * 0.11), col)

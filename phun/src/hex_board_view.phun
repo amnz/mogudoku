@@ -17,6 +17,9 @@ class HexBoardView extends Control
     #[Signal('axis_idx: int')]
     public Signal $guide_axis_changed;
 
+    #[Signal('enabled: bool')]
+    public Signal $memo_mode_changed;
+
     #[Signal('sfx_name: string', 'pitch_jitter: float')]
     public Signal $sfx_requested;
 
@@ -82,6 +85,7 @@ class HexBoardView extends Control
     public const float LONG_PRESS_DURATION = 0.26;
     public const float LONG_PRESS_VISUAL_START = 0.06;
     public const float DRAG_THRESHOLD = 12.0;
+    public const float MEMO_AFTERIMAGE_DURATION = 0.42;
     public const float SQRT3 = 1.7320508075688772;
 
     // Precomputed unit pointy-top hex vertices (angles -30, 30, 90, 150, 210, 270 deg)
@@ -159,6 +163,9 @@ class HexBoardView extends Control
 
     /** @var GDArray<PackedVector2Array> */
     public GDArray|array $cached_lip_polys = [];
+
+    /** @var GDArray<PackedVector2Array> */
+    public GDArray|array $cached_memo_ring_polys = [];
     #[Init(new PackedInt32Array())]
     public PackedInt32Array $cached_lip_rids;
     #[Init(new PackedVector2Array())]
@@ -194,6 +201,33 @@ class HexBoardView extends Control
     /** @var GDArray<Color> */
     public GDArray|array $cached_lip_cols = [];
 
+    /** @var GDArray<Color> */
+    public GDArray|array $cached_dim_fill_cols = [];
+
+    /** @var GDArray<Color> */
+    public GDArray|array $cached_dim_top_hi_cols = [];
+
+    /** @var GDArray<Color> */
+    public GDArray|array $cached_dim_bot_sh_cols = [];
+
+    /** @var GDArray<Color> */
+    public GDArray|array $cached_dim_pit_cols = [];
+
+    /** @var GDArray<Color> */
+    public GDArray|array $cached_dim_rock_pit_cols = [];
+
+    /** @var GDArray<Color> */
+    public GDArray|array $cached_dim_grass_dark_cols = [];
+
+    /** @var GDArray<Color> */
+    public GDArray|array $cached_dim_grass_hi_cols = [];
+
+    /** @var GDArray<Color> */
+    public GDArray|array $cached_dim_trampled_cols = [];
+
+    /** @var GDArray<Color> */
+    public GDArray|array $cached_dim_lip_cols = [];
+
     public bool $auto_x_enabled = false;
     public bool $haptics_enabled = true;
     public bool $is_solved = false;
@@ -201,6 +235,16 @@ class HexBoardView extends Control
 
     // Toggled direction guide (-1 = OFF, 0 = q ↘, 1 = s ↙, 2 = r ↔)
     public int $active_guide_axis = -1;
+
+    // Memo mode (thinking scratchpad: dims board, highlights marked empty cells, fades afterimage on exit)
+    public bool $memo_mode = false;
+
+    /** @var GDArray<bool> */
+    public GDArray|array $memo_cells = [];
+
+    /** @var GDArray<int> */
+    public GDArray|array $memo_afterimage_cells = [];
+    public float $memo_afterimage_timer = 0.0;
 
     public bool $pointer_down = false;
     public Vector2 $pointer_start_pos = Vector2::ZERO;
@@ -261,6 +305,20 @@ class HexBoardView extends Control
         }
     }
 
+    private static function _desaturate_memo_color(Color $col, float $desat = 0.62, float $darken = 0.06): Color
+    {
+        $luma = $col->r * 0.299 + $col->g * 0.587 + $col->b * 0.114;
+        /** @var Color $warm_gray */
+        $warm_gray = new Color($luma * 0.97, $luma * 0.95, $luma * 0.92, $col->a);
+        /** @var Color $muted */
+        $muted = $col->lerp($warm_gray, $desat);
+        if ($darken > 0.0) {
+            $muted = $muted->darkened($darken);
+        }
+        $muted->a = $col->a;
+        return $muted;
+    }
+
     private function _precompute_color_tables(): void
     {
         $this->cached_top_hi_cols->clear();
@@ -271,6 +329,17 @@ class HexBoardView extends Control
         $this->cached_grass_hi_cols->clear();
         $this->cached_trampled_cols->clear();
         $this->cached_lip_cols->clear();
+
+        $this->cached_dim_fill_cols->clear();
+        $this->cached_dim_top_hi_cols->clear();
+        $this->cached_dim_bot_sh_cols->clear();
+        $this->cached_dim_pit_cols->clear();
+        $this->cached_dim_rock_pit_cols->clear();
+        $this->cached_dim_grass_dark_cols->clear();
+        $this->cached_dim_grass_hi_cols->clear();
+        $this->cached_dim_trampled_cols->clear();
+        $this->cached_dim_lip_cols->clear();
+
         foreach (self::PALETTE as $base_col_var) {
             /** @var Color $base_col */
             $base_col = $base_col_var;
@@ -282,13 +351,83 @@ class HexBoardView extends Control
             $sh->a = 0.65;
             $this->cached_bot_sh_cols->append($sh);
 
-            $this->cached_pit_cols->append($base_col->lerp(new Color('#C9BEB2'), 0.44)->darkened(0.14));
-            $this->cached_rock_pit_cols->append($base_col->lerp(new Color('#BFB3A6'), 0.52)->darkened(0.18));
-            $this->cached_grass_dark_cols->append($base_col->darkened(0.23));
-            $this->cached_grass_hi_cols->append($base_col->lightened(0.42));
-            $this->cached_trampled_cols->append($base_col->lerp(new Color('#7A685A'), 0.38));
-            $this->cached_lip_cols->append($base_col->darkened(0.22));
+            /** @var Color $pit */
+            $pit = $base_col->lerp(new Color('#C9BEB2'), 0.44)->darkened(0.14);
+            $this->cached_pit_cols->append($pit);
+
+            /** @var Color $rock_pit */
+            $rock_pit = $base_col->lerp(new Color('#BFB3A6'), 0.52)->darkened(0.18);
+            $this->cached_rock_pit_cols->append($rock_pit);
+
+            /** @var Color $g_dark */
+            $g_dark = $base_col->darkened(0.23);
+            $this->cached_grass_dark_cols->append($g_dark);
+
+            /** @var Color $g_hi */
+            $g_hi = $base_col->lightened(0.42);
+            $this->cached_grass_hi_cols->append($g_hi);
+
+            /** @var Color $trampled */
+            $trampled = $base_col->lerp(new Color('#7A685A'), 0.38);
+            $this->cached_trampled_cols->append($trampled);
+
+            /** @var Color $lip */
+            $lip = $base_col->darkened(0.22);
+            $this->cached_lip_cols->append($lip);
+
+            // Desaturated (not monochrome) memo-mode variants so region colors stay recognizable
+            $this->cached_dim_fill_cols->append(self::_desaturate_memo_color($base_col, 0.62, 0.06));
+            $this->cached_dim_top_hi_cols->append(self::_desaturate_memo_color($hi, 0.65, 0.05));
+            $this->cached_dim_bot_sh_cols->append(self::_desaturate_memo_color($sh, 0.65, 0.04));
+            $this->cached_dim_pit_cols->append(self::_desaturate_memo_color($pit, 0.65, 0.06));
+            $this->cached_dim_rock_pit_cols->append(self::_desaturate_memo_color($rock_pit, 0.65, 0.06));
+            $this->cached_dim_grass_dark_cols->append(self::_desaturate_memo_color($g_dark, 0.62, 0.05));
+            $this->cached_dim_grass_hi_cols->append(self::_desaturate_memo_color($g_hi, 0.65, 0.08));
+            $this->cached_dim_trampled_cols->append(self::_desaturate_memo_color($trampled, 0.65, 0.05));
+            $this->cached_dim_lip_cols->append(self::_desaturate_memo_color($lip, 0.65, 0.05));
         }
+    }
+
+    public function toggle_memo_mode(): bool
+    {
+        if ($this->is_solved || $this->is_input_locked || $this->coords->is_empty()) {
+            return $this->memo_mode;
+        }
+        $this->set_memo_mode(!$this->memo_mode);
+        return $this->memo_mode;
+    }
+
+    public function set_memo_mode(bool $enabled): void
+    {
+        if ($this->memo_mode === $enabled) {
+            return;
+        }
+        $this->pointer_down = false;
+        $this->is_dragging = false;
+        $this->active_cell = -1;
+        $this->press_elapsed = 0.0;
+        $this->long_press_triggered = false;
+
+        if (!$enabled) {
+            $this->memo_afterimage_cells->clear();
+            for ($i = 0; $i < $this->memo_cells->size(); $i++) {
+                if ((bool) $this->memo_cells[$i] && $i < $this->states->size() && $this->states[$i] === CellState::EMPTY) {
+                    $this->memo_afterimage_cells->append($i);
+                }
+            }
+            if (!$this->memo_afterimage_cells->is_empty()) {
+                $this->memo_afterimage_timer = self::MEMO_AFTERIMAGE_DURATION;
+            }
+            $this->memo_cells->fill(false);
+        } else {
+            $this->memo_afterimage_cells->clear();
+            $this->memo_afterimage_timer = 0.0;
+        }
+
+        $this->memo_mode = $enabled;
+        $this->sfx_requested->emit('ui_click', 0.04);
+        $this->memo_mode_changed->emit($this->memo_mode);
+        $this->_mark_all_dirty();
     }
 
     public function toggle_guide_axis(int $axis_idx): int
@@ -399,6 +538,13 @@ class HexBoardView extends Control
         $this->cell_bounce_v->fill(0.0);
         $this->cell_reveal_delay->fill(0.0);
 
+        $this->memo_mode = false;
+        $this->memo_cells = collect();
+        $this->memo_cells->resize($m);
+        $this->memo_cells->fill(false);
+        $this->memo_afterimage_cells->clear();
+        $this->memo_afterimage_timer = 0.0;
+
         $this->undo_stack->clear();
         $this->domino_sfx_queue->clear();
         $this->particles->clear();
@@ -416,6 +562,7 @@ class HexBoardView extends Control
 
         $this->_rebuild_geometry_cache();
         $this->guide_axis_changed->emit($this->active_guide_axis);
+        $this->memo_mode_changed->emit(false);
         $this->_emit_region_status();
         $this->_mark_all_dirty();
     }
@@ -495,7 +642,15 @@ class HexBoardView extends Control
             }
         }
 
-        if ($this->pointer_down && !$this->is_dragging && !$this->long_press_triggered && !$this->is_solved && !$this->is_input_locked) {
+        if ($this->memo_afterimage_timer > 0.0) {
+            $this->memo_afterimage_timer = maxf(0.0, $this->memo_afterimage_timer - $delta);
+            if ($this->memo_afterimage_timer <= 0.0) {
+                $this->memo_afterimage_cells->clear();
+            }
+            $need_dynamic = true;
+        }
+
+        if ($this->pointer_down && !$this->memo_mode && !$this->is_dragging && !$this->long_press_triggered && !$this->is_solved && !$this->is_input_locked) {
             if ($this->active_cell >= 0 && $this->states[$this->active_cell] !== CellState::WRONG_CROSS) {
                 $this->press_elapsed += $delta;
                 if ($this->press_elapsed >= self::LONG_PRESS_VISUAL_START) {
@@ -591,6 +746,10 @@ class HexBoardView extends Control
             /** @var InputEventMouseButton $mb */
             $mb = $event;
             if ($mb->button_index === MOUSE_BUTTON_RIGHT && $mb->pressed) {
+                if ($this->memo_mode) {
+                    $this->accept_event();
+                    return;
+                }
                 $rcid = $this->_pos_to_cell($mb->position, false);
                 if ($rcid >= 0) {
                     $this->_trigger_long_press($rcid);
@@ -617,7 +776,14 @@ class HexBoardView extends Control
                     $this->accept_event();
                 } else {
                     if ($this->pointer_down) {
-                        if (!$this->is_dragging && !$this->long_press_triggered) {
+                        if ($this->memo_mode) {
+                            if (!$this->is_dragging && $this->active_cell >= 0) {
+                                $release_cid = $this->_pos_to_cell($mb->position, false);
+                                if ($release_cid === $this->active_cell) {
+                                    $this->_trigger_memo_tap($this->active_cell);
+                                }
+                            }
+                        } elseif (!$this->is_dragging && !$this->long_press_triggered) {
                             $this->_trigger_tap($this->active_cell);
                         } elseif ($this->is_dragging && !$this->current_stroke_undo->is_empty()) {
                             $this->undo_stack->append($this->current_stroke_undo);
@@ -637,6 +803,13 @@ class HexBoardView extends Control
             $mm = $event;
             if ($this->pointer_down && !$this->long_press_triggered) {
                 $dist = $mm->position->distance_to($this->pointer_start_pos);
+                if ($this->memo_mode) {
+                    if ($dist >= self::DRAG_THRESHOLD) {
+                        $this->is_dragging = true;
+                    }
+                    $this->accept_event();
+                    return;
+                }
                 if (!$this->is_dragging && $dist >= self::DRAG_THRESHOLD) {
                     $this->is_dragging = true;
                     /** @var CellState $start_state */
@@ -657,6 +830,30 @@ class HexBoardView extends Control
                 $this->accept_event();
             }
         }
+    }
+
+    private function _trigger_memo_tap(int $cid): void
+    {
+        if ($cid < 0 || $cid >= $this->states->size()) {
+            return;
+        }
+        /** @var CellState $cur */
+        $cur = $this->states[$cid];
+        if ($cur !== CellState::EMPTY) {
+            return;
+        }
+        $next_memo = !(bool) $this->memo_cells[$cid];
+        $this->memo_cells[$cid] = $next_memo;
+        if ($next_memo) {
+            $this->cell_scales[$cid] = 0.84;
+            $this->cell_bounce_v[$cid] = 7.5;
+            $this->sfx_pitched_requested->emit('ui_click', 1.12);
+        } else {
+            $this->cell_scales[$cid] = 0.92;
+            $this->cell_bounce_v[$cid] = 4.5;
+            $this->sfx_pitched_requested->emit('ui_click', 0.90);
+        }
+        $this->_mark_all_dirty();
     }
 
     private function _trigger_tap(int $cid): void
@@ -1019,6 +1216,7 @@ class HexBoardView extends Control
         $h = $this->cached_hex_size;
         $fill_rad = $h + 0.45;
         $bevel_rad = $h * 0.88;
+        $memo_ring_rad = $h * 0.87;
         $m = $this->coords->size();
 
         $this->cached_centers->resize($m);
@@ -1026,6 +1224,7 @@ class HexBoardView extends Control
         $this->cached_bevel_top->clear();
         $this->cached_bevel_bot->clear();
         $this->cached_lip_polys->clear();
+        $this->cached_memo_ring_polys->clear();
         $this->cached_lip_rids = new PackedInt32Array();
 
         /** @var PackedVector2Array $inner_edges */
@@ -1057,6 +1256,15 @@ class HexBoardView extends Control
                 $fp[$k] = $center->add(self::UNIT_HEX[$k]->mul($fill_rad));
             }
             $this->cached_fill_polys->append($fp);
+
+            /** @var PackedVector2Array $mr */
+            $mr = new PackedVector2Array();
+            $mr->resize(7);
+            for ($k = 0; $k < 6; $k++) {
+                $mr[$k] = $center->add(self::UNIT_HEX[$k]->mul($memo_ring_rad));
+            }
+            $mr[6] = $mr[0];
+            $this->cached_memo_ring_polys->append($mr);
 
             /** @var PackedVector2Array $bt */
             $bt = new PackedVector2Array([
@@ -1345,10 +1553,18 @@ class HexBoardView extends Control
         // 0. Soft bottom 3D lip (only lower-perimeter hexes!)
         for ($li = 0; $li < $this->cached_lip_polys->size(); $li++) {
             $lrid = (int) $this->cached_lip_rids[$li] % self::PALETTE->size();
-            $c->draw_colored_polygon($this->cached_lip_polys[$li], $this->cached_lip_cols[$lrid]);
+            /** @var Color $lip_col */
+            $lip_col = $this->memo_mode ? $this->cached_dim_lip_cols[$lrid] : $this->cached_lip_cols[$lrid];
+            $c->draw_colored_polygon($this->cached_lip_polys[$li], $lip_col);
         }
 
         // 1. Seamless hex fills + 2-polyline bevels + meadow grass / trampled grass / rocks
+        $memo_ring_w = maxf(2.4, $h * 0.11);
+        /** @var Color $memo_inner_glow */
+        $memo_inner_glow = new Color(1.0, 1.0, 1.0, 0.14);
+        /** @var Color $memo_ring_col */
+        $memo_ring_col = new Color(1.0, 1.0, 1.0, 0.94);
+
         for ($i = 0; $i < $this->coords->size(); $i++) {
             /** @var Vector2 $center */
             $center = $this->cached_centers[$i];
@@ -1358,19 +1574,29 @@ class HexBoardView extends Control
             $sc = (float) $this->cell_scales[$i];
             $is_trampled = ($st === CellState::CROSS && (float) $this->cell_reveal_delay[$i] <= 0.0);
             $is_rock = ($st === CellState::WRONG_CROSS);
+            $is_memo_hi = ($this->memo_mode && $st === CellState::EMPTY && $i < $this->memo_cells->size() && (bool) $this->memo_cells[$i]);
+            $use_dim = ($this->memo_mode && !$is_memo_hi);
 
             if ($is_trampled || $is_rock) {
                 /** @var Color $pit_col */
-                $pit_col = $is_trampled ? $this->cached_pit_cols[$rid] : $this->cached_rock_pit_cols[$rid];
+                $pit_col = $use_dim
+                    ? ($is_trampled ? $this->cached_dim_pit_cols[$rid] : $this->cached_dim_rock_pit_cols[$rid])
+                    : ($is_trampled ? $this->cached_pit_cols[$rid] : $this->cached_rock_pit_cols[$rid]);
                 $c->draw_colored_polygon($this->cached_fill_polys[$i], $pit_col);
                 // Recessed inset lighting: dark shadow on upper edges, thin catch-light on lower edges
                 $c->draw_polyline($this->cached_bevel_top[$i], $pit_top_shadow, $bevel_w * 1.15, true);
                 $c->draw_polyline($this->cached_bevel_bot[$i], $pit_bot_light, 1.6, true);
             } else {
-                $c->draw_colored_polygon($this->cached_fill_polys[$i], self::PALETTE[$rid]);
+                /** @var Color $fill_col */
+                $fill_col = $use_dim ? $this->cached_dim_fill_cols[$rid] : self::PALETTE[$rid];
+                /** @var Color $top_hi_col */
+                $top_hi_col = $use_dim ? $this->cached_dim_top_hi_cols[$rid] : $this->cached_top_hi_cols[$rid];
+                /** @var Color $bot_sh_col */
+                $bot_sh_col = $use_dim ? $this->cached_dim_bot_sh_cols[$rid] : $this->cached_bot_sh_cols[$rid];
+                $c->draw_colored_polygon($this->cached_fill_polys[$i], $fill_col);
                 // Sunlit puffy raised bevel: bright top-left rim, warm shaded bottom-right rim
-                $c->draw_polyline($this->cached_bevel_top[$i], $this->cached_top_hi_cols[$rid], $bevel_w, true);
-                $c->draw_polyline($this->cached_bevel_bot[$i], $this->cached_bot_sh_cols[$rid], $bevel_w, true);
+                $c->draw_polyline($this->cached_bevel_top[$i], $top_hi_col, $bevel_w, true);
+                $c->draw_polyline($this->cached_bevel_bot[$i], $bot_sh_col, $bevel_w, true);
             }
 
             // Clean alternating 1-lane stripe wash when a direction guide button is toggled ON (no zigzag borders)
@@ -1391,9 +1617,14 @@ class HexBoardView extends Control
                     $this->_draw_buried_rock($c, $center, $tile_diam * 0.28 * $sc);
                 }
             } elseif ($is_trampled) {
-                $this->_draw_trampled_grass($c, $center, $tile_diam * 0.29 * $sc, $rid, $i);
+                $this->_draw_trampled_grass($c, $center, $tile_diam * 0.29 * $sc, $rid, $i, $use_dim);
             } elseif ($st === CellState::EMPTY) {
-                $this->_draw_meadow_grass($c, $center, $tile_diam * 0.28 * $sc, $rid, $i);
+                $this->_draw_meadow_grass($c, $center, $tile_diam * 0.28 * $sc, $rid, $i, $use_dim);
+            }
+
+            if ($is_memo_hi && $i < $this->cached_memo_ring_polys->size()) {
+                $c->draw_colored_polygon($this->cached_fill_polys[$i], $memo_inner_glow);
+                $c->draw_polyline($this->cached_memo_ring_polys[$i], $memo_ring_col, $memo_ring_w, true);
             }
         }
 
@@ -1412,16 +1643,16 @@ class HexBoardView extends Control
     /**
      * Standing lush meadow grass (6 style/direction variants so close hues are doubly distinct)
      */
-    private function _draw_meadow_grass(Control $c, Vector2 $center, float $rad, int $rid, int $seed_id): void
+    private function _draw_meadow_grass(Control $c, Vector2 $center, float $rad, int $rid, int $seed_id, bool $dimmed = false): void
     {
         if ($rad <= 1.0) {
             return;
         }
         $style = (int) self::GRASS_STYLE_BY_COLOR[$rid % self::GRASS_STYLE_BY_COLOR->size()];
         /** @var Color $g_dark */
-        $g_dark = $this->cached_grass_dark_cols[$rid];
+        $g_dark = $dimmed ? $this->cached_dim_grass_dark_cols[$rid] : $this->cached_grass_dark_cols[$rid];
         /** @var Color $g_hi */
-        $g_hi = $this->cached_grass_hi_cols[$rid];
+        $g_hi = $dimmed ? $this->cached_dim_grass_hi_cols[$rid] : $this->cached_grass_hi_cols[$rid];
         $ox = (float) (($seed_id * 17) % 5 - 2) * 0.45;
         $cx = $center->x + $ox;
         $base_y = $center->y + $rad * 0.38;
@@ -1505,13 +1736,13 @@ class HexBoardView extends Control
     /**
      * Flattened, trampled grass inside recessed pit (clearly horizontal & squashed vs tall upright grass)
      */
-    private function _draw_trampled_grass(Control $c, Vector2 $center, float $rad, int $rid, int $seed_id): void
+    private function _draw_trampled_grass(Control $c, Vector2 $center, float $rad, int $rid, int $seed_id, bool $dimmed = false): void
     {
         if ($rad <= 1.0) {
             return;
         }
         /** @var Color $tr_col */
-        $tr_col = $this->cached_trampled_cols[$rid];
+        $tr_col = $dimmed ? $this->cached_dim_trampled_cols[$rid] : $this->cached_trampled_cols[$rid];
         /** @var Color $crease_col */
         $crease_col = new Color(0.22, 0.16, 0.12, 0.24);
         $flip = ($seed_id % 2 === 0) ? 1.0 : -1.0;
@@ -1692,8 +1923,30 @@ class HexBoardView extends Control
             $c->draw_set_transform($draw_pos, $idle_rot, new Vector2(1.0 - $breath, 1.0 + $breath));
             /** @var Rect2 $dst */
             $dst = new Rect2(new Vector2(-$draw_sz * 0.5, -$draw_sz * 0.5), new Vector2($draw_sz, $draw_sz));
-            $c->draw_texture_rect($tex, $dst, false);
+            if ($this->memo_mode) {
+                $c->draw_texture_rect($tex, $dst, false, new Color(0.84, 0.82, 0.80, 0.92));
+            } else {
+                $c->draw_texture_rect($tex, $dst, false);
+            }
             $c->draw_set_transform(Vector2::ZERO, 0.0, Vector2::ONE);
+        }
+
+        // 2.5. Memo-exit soft afterimage highlights (fades out cleanly after closing memo mode)
+        if ($this->memo_afterimage_timer > 0.0 && !$this->memo_afterimage_cells->is_empty()) {
+            $ratio = clampf($this->memo_afterimage_timer / self::MEMO_AFTERIMAGE_DURATION, 0.0, 1.0);
+            $ease = $ratio * $ratio;
+            $ring_w = maxf(2.4, $h * 0.11);
+            /** @var Color $ghost_fill */
+            $ghost_fill = new Color(1.0, 1.0, 1.0, 0.22 * $ease);
+            /** @var Color $ghost_ring */
+            $ghost_ring = new Color(1.0, 1.0, 1.0, 0.90 * $ease);
+            foreach ($this->memo_afterimage_cells as $cid_var) {
+                $cid = (int) $cid_var;
+                if ($cid >= 0 && $cid < $this->cached_fill_polys->size() && $cid < $this->cached_memo_ring_polys->size()) {
+                    $c->draw_colored_polygon($this->cached_fill_polys[$cid], $ghost_fill);
+                    $c->draw_polyline($this->cached_memo_ring_polys[$cid], $ghost_ring, $ring_w, true);
+                }
+            }
         }
 
         // 3. Wrong-mole flash (at most 1 cell)
