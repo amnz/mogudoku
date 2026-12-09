@@ -40,7 +40,7 @@ tools/pool*/
 
 # --- PhunGD ---
 # `phungd gen-stubs --from-godot` / Godot ツールメニューから再生成可能
-/stubs/godot_stubs.php
-/stubs/godot_stubs_*.php
-/stubs/godot_api_types.json
+/phun/stubs/godot_stubs.php
+/phun/stubs/godot_stubs_*.php
+/phun/stubs/godot_api_types.json
 
