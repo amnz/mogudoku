@@ -49,6 +49,8 @@ class UiIcons extends RefCounted
             self::_draw_home($ctrl, $c, $s, $color);
         } elseif ($icon_name === 'flame') {
             self::_draw_flame($ctrl, $c, $s, $color);
+        } elseif ($icon_name === 'pencil') {
+            self::_draw_pencil($ctrl, $c, $s, $color);
         }
     }
 
@@ -382,5 +384,49 @@ class UiIcons extends RefCounted
             $c->add(new Vector2(-$s * 0.24, $s * 0.30)),
         ]);
         $ctrl->draw_colored_polygon($inner, new Color('#FFE28A'));
+    }
+
+    private static function _draw_pencil(Control $ctrl, Vector2 $c, float $s, Color $col): void
+    {
+        $w = maxf(2.0, $s * 0.20);
+        // Diagonal cozy pencil pointing bottom-left, eraser at top-right
+        /** @var Vector2 $dir */
+        $dir = new Vector2(0.70710678, -0.70710678);
+        /** @var Vector2 $perp */
+        $perp = new Vector2(0.70710678, 0.70710678);
+
+        $half_w = $s * 0.26;
+        /** @var Vector2 $tip */
+        $tip = $c->add($dir->mul(-$s * 0.78));
+        /** @var Vector2 $neck */
+        $neck = $c->add($dir->mul(-$s * 0.34));
+        /** @var Vector2 $cap */
+        $cap = $c->add($dir->mul($s * 0.42));
+        /** @var Vector2 $top */
+        $top = $c->add($dir->mul($s * 0.74));
+
+        /** @var PackedVector2Array $body */
+        $body = new PackedVector2Array([
+            $tip,
+            $neck->add($perp->mul(-$half_w)),
+            $top->add($perp->mul(-$half_w)),
+            $top->add($perp->mul($half_w)),
+            $neck->add($perp->mul($half_w)),
+        ]);
+
+        /** @var Color $fill */
+        $fill = new Color($col->r, $col->g, $col->b, $col->a * 0.20);
+        $ctrl->draw_colored_polygon($body, $fill);
+
+        /** @var PackedVector2Array $outline */
+        $outline = $body->duplicate();
+        $outline->append($body[0]);
+        $ctrl->draw_polyline($outline, $col, $w, true);
+
+        // Eraser ferrule & nib separator lines
+        $ctrl->draw_line($cap->add($perp->mul(-$half_w)), $cap->add($perp->mul($half_w)), $col, $w * 0.9, true);
+        $ctrl->draw_line($neck->add($perp->mul(-$half_w)), $neck->add($perp->mul($half_w)), $col, $w * 0.85, true);
+        // Solid graphite tip dot
+        $ctrl->draw_circle($tip->lerp($neck, 0.22), maxf(1.6, $s * 0.11), $col);
     }
 }

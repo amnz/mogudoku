@@ -95,6 +95,10 @@ var cal_detail_play_btn: Button = null
 var hex_board_view: HexBoardView = null
 var hex_guide_btns: Array[Button] = []
 var hex_guide_icons: Array[Control] = []
+var memo_btn: Button = null
+var memo_icon: Control = null
+var board_card: PanelContainer = null
+var op_hint_lbl: Label = null
 var mode_btn: Button = null
 var mode_btn_lbl: Label = null
 var timer_label: Label = null
@@ -1692,12 +1696,29 @@ func _build_game_view() -> void:
 			HexBoardView.draw_guide_arrow_icon(icon, captured_ax, is_on))
 		gbtn.add_child(icon)
 		self.hex_guide_icons.append(icon)
+	var memo_sep_wrap: CenterContainer = CenterContainer.new()
+	guide_hbox.add_child(memo_sep_wrap)
+	var memo_sep: ColorRect = ColorRect.new()
+	memo_sep.custom_minimum_size = Vector2(2, 20)
+	memo_sep.color = Color("#DDD2C5")
+	memo_sep_wrap.add_child(memo_sep)
+	self.memo_btn = Button.new()
+	self.memo_btn.text = ""
+	self.memo_btn.custom_minimum_size = Vector2(56, 38)
+	self.memo_btn.focus_mode = Control.FOCUS_NONE
+	self.memo_btn.pressed.connect(func() -> void:
+		if self.hex_board_view != null:
+			self.hex_board_view.toggle_memo_mode())
+	guide_hbox.add_child(self.memo_btn)
+	self.memo_icon = self._attach_centered_icon(self.memo_btn, "pencil", func() -> Color:
+		var is_on: bool = self.hex_board_view != null and self.hex_board_view.memo_mode
+		return Color.WHITE if is_on else TEXT_DARK, Vector2(20, 20))
 	var board_outer: CenterContainer = CenterContainer.new()
 	board_outer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	vbox.add_child(board_outer)
-	var board_card: PanelContainer = PanelContainer.new()
-	board_card.add_theme_stylebox_override("panel", self._make_pill_style(CARD_COLOR, 20, true))
-	board_outer.add_child(board_card)
+	self.board_card = PanelContainer.new()
+	self.board_card.add_theme_stylebox_override("panel", self._make_pill_style(CARD_COLOR, 20, true))
+	board_outer.add_child(self.board_card)
 	self.hex_board_view = HexBoardView.new()
 	self.hex_board_view.custom_minimum_size = Vector2(468, 468)
 	self.hex_board_view.auto_x_enabled = bool(self.stats.get_setting("auto_x", false))
@@ -1707,21 +1728,18 @@ func _build_game_view() -> void:
 	self.hex_board_view.correct_mole_placed.connect(self._on_correct_mole_placed)
 	self.hex_board_view.puzzle_solved.connect(self._on_puzzle_solved)
 	self.hex_board_view.guide_axis_changed.connect(self._on_hex_guide_axis_changed)
+	self.hex_board_view.memo_mode_changed.connect(self._on_memo_mode_changed)
 	self.hex_board_view.sfx_requested.connect(func(sfx_name: String, jitter: float) -> void:
 		self.sfx.play(sfx_name, jitter))
 	self.hex_board_view.sfx_pitched_requested.connect(func(sfx_name: String, pitch: float) -> void:
 		self.sfx.play_pitched(sfx_name, pitch))
-	board_card.add_child(self.hex_board_view)
+	self.board_card.add_child(self.hex_board_view)
 	self._refresh_hex_guide_buttons(-1)
-	var op_hint: Label = Label.new()
-	if OS.has_feature("web") and not OS.has_feature("web_android") and not OS.has_feature("web_ios"):
-		op_hint.text = "クリック/ドラッグ：草をふむ   ｜   長押し/右クリック：モグラ"
-	else:
-		op_hint.text = "タップ / なぞる：草をふむ   ｜   長押し：モグラを引っこ抜く"
-	op_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	op_hint.add_theme_font_size_override("font_size", 12)
-	op_hint.add_theme_color_override("font_color", TEXT_MUTED)
-	vbox.add_child(op_hint)
+	self.op_hint_lbl = Label.new()
+	self.op_hint_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	self.op_hint_lbl.add_theme_font_size_override("font_size", 12)
+	vbox.add_child(self.op_hint_lbl)
+	self._refresh_memo_ui(false)
 	var footer: HBoxContainer = HBoxContainer.new()
 	footer.add_theme_constant_override("separation", 8)
 	vbox.add_child(footer)
@@ -1747,7 +1765,8 @@ func _build_game_view() -> void:
 			self._refresh_undo_button())
 	footer.add_child(self.clear_x_btn)
 	var clear_parts: Dictionary = self._build_footer_icon_content(self.clear_x_btn, "草もどし", func(ctrl: Control) -> void:
-		UiIcons.draw_icon(ctrl, "grass_reset", ACCENT_GREEN.darkened(0.12)))
+		var col: Color = TEXT_MUTED.lerp(BG_COLOR, 0.45) if self.clear_x_btn.disabled else ACCENT_GREEN.darkened(0.12)
+		UiIcons.draw_icon(ctrl, "grass_reset", col))
 	self.clear_x_icon = clear_parts["icon"]
 	self.clear_x_lbl = clear_parts["label"]
 	self.auto_x_btn = Button.new()
@@ -1955,8 +1974,43 @@ func _on_board_generated(puzzle: Dictionary) -> void:
 	self._refresh_mistake_badge(false)
 	self._refresh_auto_x_button()
 	self._rebuild_indicators(int(puzzle["size"]))
+	self._refresh_memo_ui(false)
 	self._refresh_undo_button()
 	self.timer_running = true
+
+
+func _on_memo_mode_changed(enabled: bool) -> void:
+	self._refresh_memo_ui(enabled)
+	self._refresh_undo_button()
+
+
+func _refresh_memo_ui(enabled: bool) -> void:
+	if self.memo_btn != null:
+		var bg: Color = ACCENT_ORANGE if enabled else CARD_COLOR
+		var border_col: Color = ACCENT_ORANGE.darkened(0.15) if enabled else Color("#D9CEC2")
+		self._style_button(self.memo_btn, bg, Color.WHITE if enabled else TEXT_DARK, 19, border_col, 2)
+		if self.memo_icon != null:
+			self.memo_icon.queue_redraw()
+	if self.board_card != null:
+		if enabled:
+			self.board_card.add_theme_stylebox_override("panel", self._make_pill_style(CARD_COLOR, 20, true, ACCENT_ORANGE, 3))
+		else:
+			self.board_card.add_theme_stylebox_override("panel", self._make_pill_style(CARD_COLOR, 20, true))
+	if self.op_hint_lbl != null:
+		var is_desktop_web: bool = OS.has_feature("web") and not OS.has_feature("web_android") and not OS.has_feature("web_ios")
+		if enabled:
+			self.op_hint_lbl.text = "メモ中：クリックで目印をつけ外し   ｜   もう一度鉛筆で解除" if is_desktop_web else "メモ中：タップで目印をつけ外し   ｜   もう一度鉛筆で解除"
+			self.op_hint_lbl.add_theme_color_override("font_color", ACCENT_ORANGE.darkened(0.18))
+		else:
+			self.op_hint_lbl.text = "クリック/ドラッグ：草をふむ   ｜   長押し/右クリック：モグラ" if is_desktop_web else "タップ / なぞる：草をふむ   ｜   長押し：モグラを引っこ抜く"
+			self.op_hint_lbl.add_theme_color_override("font_color", TEXT_MUTED)
+	if self.clear_x_btn != null:
+		self.clear_x_btn.disabled = enabled
+		var col: Color = TEXT_MUTED.lerp(BG_COLOR, 0.45) if enabled else TEXT_DARK
+		if self.clear_x_lbl != null:
+			self.clear_x_lbl.add_theme_color_override("font_color", col)
+		if self.clear_x_icon != null:
+			self.clear_x_icon.queue_redraw()
 
 
 func _on_hex_guide_axis_changed(axis_idx: int) -> void:
@@ -2064,7 +2118,7 @@ func _on_correct_mole_placed(region_id: int) -> void:
 func _refresh_undo_button() -> void:
 	if self.undo_btn == null or self.hex_board_view == null:
 		return
-	self.undo_btn.disabled = not self.hex_board_view.can_undo()
+	self.undo_btn.disabled = self.hex_board_view.memo_mode or not self.hex_board_view.can_undo()
 	var col: Color = TEXT_MUTED.lerp(BG_COLOR, 0.45) if self.undo_btn.disabled else TEXT_DARK
 	if self.undo_lbl != null:
 		self.undo_lbl.add_theme_color_override("font_color", col)

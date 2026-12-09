@@ -6,6 +6,7 @@ signal mistake_occurred
 signal correct_mole_placed(region_id: int)
 signal puzzle_solved
 signal guide_axis_changed(axis_idx: int)
+signal memo_mode_changed(enabled: bool)
 signal sfx_requested(sfx_name: String, pitch_jitter: float)
 signal sfx_pitched_requested(sfx_name: String, pitch: float)
 
@@ -19,6 +20,7 @@ const GUIDE_ICON_DARK: Color = Color("#4A352B")
 const LONG_PRESS_DURATION: float = 0.26
 const LONG_PRESS_VISUAL_START: float = 0.06
 const DRAG_THRESHOLD: float = 12.0
+const MEMO_AFTERIMAGE_DURATION: float = 0.42
 const SQRT3: float = 1.7320508075688772
 const UNIT_HEX: Array[Vector2] = [Vector2(0.8660254038, -0.5), Vector2(0.8660254038, 0.5), Vector2(0.0, 1.0), Vector2(-0.8660254038, 0.5), Vector2(-0.8660254038, -0.5), Vector2(0.0, -1.0)]
 const HEX_DIRS: Array[Vector2i] = [Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 1), Vector2i(-1, 0), Vector2i(0, -1), Vector2i(1, -1)]
@@ -47,6 +49,7 @@ var cached_fill_polys: Array[PackedVector2Array] = []
 var cached_bevel_top: Array[PackedVector2Array] = []
 var cached_bevel_bot: Array[PackedVector2Array] = []
 var cached_lip_polys: Array[PackedVector2Array] = []
+var cached_memo_ring_polys: Array[PackedVector2Array] = []
 var cached_lip_rids: PackedInt32Array = PackedInt32Array()
 var cached_inner_edges: PackedVector2Array = PackedVector2Array()
 var cached_region_edges: PackedVector2Array = PackedVector2Array()
@@ -60,11 +63,24 @@ var cached_grass_dark_cols: Array[Color] = []
 var cached_grass_hi_cols: Array[Color] = []
 var cached_trampled_cols: Array[Color] = []
 var cached_lip_cols: Array[Color] = []
+var cached_dim_fill_cols: Array[Color] = []
+var cached_dim_top_hi_cols: Array[Color] = []
+var cached_dim_bot_sh_cols: Array[Color] = []
+var cached_dim_pit_cols: Array[Color] = []
+var cached_dim_rock_pit_cols: Array[Color] = []
+var cached_dim_grass_dark_cols: Array[Color] = []
+var cached_dim_grass_hi_cols: Array[Color] = []
+var cached_dim_trampled_cols: Array[Color] = []
+var cached_dim_lip_cols: Array[Color] = []
 var auto_x_enabled: bool = false
 var haptics_enabled: bool = true
 var is_solved: bool = false
 var is_input_locked: bool = false
 var active_guide_axis: int = -1
+var memo_mode: bool = false
+var memo_cells: Array[bool] = []
+var memo_afterimage_cells: Array[int] = []
+var memo_afterimage_timer: float = 0.0
 var pointer_down: bool = false
 var pointer_start_pos: Vector2 = Vector2.ZERO
 var last_drag_pos: Vector2 = Vector2.ZERO
@@ -116,6 +132,16 @@ func _notification(what: int) -> void:
 		self._mark_all_dirty()
 
 
+static func _desaturate_memo_color(col: Color, desat: float = 0.62, darken: float = 0.06) -> Color:
+	var luma: float = col.r * 0.299 + col.g * 0.587 + col.b * 0.114
+	var warm_gray: Color = Color(luma * 0.97, luma * 0.95, luma * 0.92, col.a)
+	var muted: Color = col.lerp(warm_gray, desat)
+	if darken > 0.0:
+		muted = muted.darkened(darken)
+	muted.a = col.a
+	return muted
+
+
 func _precompute_color_tables() -> void:
 	self.cached_top_hi_cols.clear()
 	self.cached_bot_sh_cols.clear()
@@ -125,6 +151,15 @@ func _precompute_color_tables() -> void:
 	self.cached_grass_hi_cols.clear()
 	self.cached_trampled_cols.clear()
 	self.cached_lip_cols.clear()
+	self.cached_dim_fill_cols.clear()
+	self.cached_dim_top_hi_cols.clear()
+	self.cached_dim_bot_sh_cols.clear()
+	self.cached_dim_pit_cols.clear()
+	self.cached_dim_rock_pit_cols.clear()
+	self.cached_dim_grass_dark_cols.clear()
+	self.cached_dim_grass_hi_cols.clear()
+	self.cached_dim_trampled_cols.clear()
+	self.cached_dim_lip_cols.clear()
 	for base_col_var: Color in PALETTE:
 		var base_col: Color = base_col_var
 		var hi: Color = base_col.lightened(0.34)
@@ -133,12 +168,59 @@ func _precompute_color_tables() -> void:
 		var sh: Color = base_col.darkened(0.24)
 		sh.a = 0.65
 		self.cached_bot_sh_cols.append(sh)
-		self.cached_pit_cols.append(base_col.lerp(Color("#C9BEB2"), 0.44).darkened(0.14))
-		self.cached_rock_pit_cols.append(base_col.lerp(Color("#BFB3A6"), 0.52).darkened(0.18))
-		self.cached_grass_dark_cols.append(base_col.darkened(0.23))
-		self.cached_grass_hi_cols.append(base_col.lightened(0.42))
-		self.cached_trampled_cols.append(base_col.lerp(Color("#7A685A"), 0.38))
-		self.cached_lip_cols.append(base_col.darkened(0.22))
+		var pit: Color = base_col.lerp(Color("#C9BEB2"), 0.44).darkened(0.14)
+		self.cached_pit_cols.append(pit)
+		var rock_pit: Color = base_col.lerp(Color("#BFB3A6"), 0.52).darkened(0.18)
+		self.cached_rock_pit_cols.append(rock_pit)
+		var g_dark: Color = base_col.darkened(0.23)
+		self.cached_grass_dark_cols.append(g_dark)
+		var g_hi: Color = base_col.lightened(0.42)
+		self.cached_grass_hi_cols.append(g_hi)
+		var trampled: Color = base_col.lerp(Color("#7A685A"), 0.38)
+		self.cached_trampled_cols.append(trampled)
+		var lip: Color = base_col.darkened(0.22)
+		self.cached_lip_cols.append(lip)
+		self.cached_dim_fill_cols.append(_desaturate_memo_color(base_col, 0.62, 0.06))
+		self.cached_dim_top_hi_cols.append(_desaturate_memo_color(hi, 0.65, 0.05))
+		self.cached_dim_bot_sh_cols.append(_desaturate_memo_color(sh, 0.65, 0.04))
+		self.cached_dim_pit_cols.append(_desaturate_memo_color(pit, 0.65, 0.06))
+		self.cached_dim_rock_pit_cols.append(_desaturate_memo_color(rock_pit, 0.65, 0.06))
+		self.cached_dim_grass_dark_cols.append(_desaturate_memo_color(g_dark, 0.62, 0.05))
+		self.cached_dim_grass_hi_cols.append(_desaturate_memo_color(g_hi, 0.65, 0.08))
+		self.cached_dim_trampled_cols.append(_desaturate_memo_color(trampled, 0.65, 0.05))
+		self.cached_dim_lip_cols.append(_desaturate_memo_color(lip, 0.65, 0.05))
+
+
+func toggle_memo_mode() -> bool:
+	if self.is_solved or self.is_input_locked or self.coords.is_empty():
+		return self.memo_mode
+	self.set_memo_mode(not self.memo_mode)
+	return self.memo_mode
+
+
+func set_memo_mode(enabled: bool) -> void:
+	if self.memo_mode == enabled:
+		return
+	self.pointer_down = false
+	self.is_dragging = false
+	self.active_cell = -1
+	self.press_elapsed = 0.0
+	self.long_press_triggered = false
+	if not enabled:
+		self.memo_afterimage_cells.clear()
+		for i in range(0, self.memo_cells.size()):
+			if bool(self.memo_cells[i]) and i < self.states.size() and self.states[i] == CellState.EMPTY:
+				self.memo_afterimage_cells.append(i)
+		if not self.memo_afterimage_cells.is_empty():
+			self.memo_afterimage_timer = MEMO_AFTERIMAGE_DURATION
+		self.memo_cells.fill(false)
+	else:
+		self.memo_afterimage_cells.clear()
+		self.memo_afterimage_timer = 0.0
+	self.memo_mode = enabled
+	self.sfx_requested.emit("ui_click", 0.04)
+	self.memo_mode_changed.emit(self.memo_mode)
+	self._mark_all_dirty()
 
 
 func toggle_guide_axis(axis_idx: int) -> int:
@@ -217,6 +299,12 @@ func setup_board(puzzle: Dictionary) -> void:
 	self.cell_scales.fill(1.0)
 	self.cell_bounce_v.fill(0.0)
 	self.cell_reveal_delay.fill(0.0)
+	self.memo_mode = false
+	self.memo_cells = []
+	self.memo_cells.resize(m)
+	self.memo_cells.fill(false)
+	self.memo_afterimage_cells.clear()
+	self.memo_afterimage_timer = 0.0
 	self.undo_stack.clear()
 	self.domino_sfx_queue.clear()
 	self.particles.clear()
@@ -233,6 +321,7 @@ func setup_board(puzzle: Dictionary) -> void:
 	self.win_wave_time = -1.0
 	self._rebuild_geometry_cache()
 	self.guide_axis_changed.emit(self.active_guide_axis)
+	self.memo_mode_changed.emit(false)
 	self._emit_region_status()
 	self._mark_all_dirty()
 
@@ -288,7 +377,12 @@ func _process(delta: float) -> void:
 				self.sfx_pitched_requested.emit("tap_cross", float(item["pitch"]))
 				self.domino_sfx_queue.remove_at(i)
 			i -= 1
-	if self.pointer_down and not self.is_dragging and not self.long_press_triggered and not self.is_solved and not self.is_input_locked:
+	if self.memo_afterimage_timer > 0.0:
+		self.memo_afterimage_timer = maxf(0.0, self.memo_afterimage_timer - delta)
+		if self.memo_afterimage_timer <= 0.0:
+			self.memo_afterimage_cells.clear()
+		need_dynamic = true
+	if self.pointer_down and not self.memo_mode and not self.is_dragging and not self.long_press_triggered and not self.is_solved and not self.is_input_locked:
 		if self.active_cell >= 0 and self.states[self.active_cell] != CellState.WRONG_CROSS:
 			self.press_elapsed += delta
 			if self.press_elapsed >= LONG_PRESS_VISUAL_START:
@@ -357,6 +451,9 @@ func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		var mb: InputEventMouseButton = event
 		if mb.button_index == MOUSE_BUTTON_RIGHT and mb.pressed:
+			if self.memo_mode:
+				self.accept_event()
+				return
 			var rcid: int = self._pos_to_cell(mb.position, false)
 			if rcid >= 0:
 				self._trigger_long_press(rcid)
@@ -380,7 +477,12 @@ func _gui_input(event: InputEvent) -> void:
 				self.accept_event()
 			else:
 				if self.pointer_down:
-					if not self.is_dragging and not self.long_press_triggered:
+					if self.memo_mode:
+						if not self.is_dragging and self.active_cell >= 0:
+							var release_cid: int = self._pos_to_cell(mb.position, false)
+							if release_cid == self.active_cell:
+								self._trigger_memo_tap(self.active_cell)
+					elif not self.is_dragging and not self.long_press_triggered:
 						self._trigger_tap(self.active_cell)
 					elif self.is_dragging and not self.current_stroke_undo.is_empty():
 						self.undo_stack.append(self.current_stroke_undo)
@@ -395,6 +497,11 @@ func _gui_input(event: InputEvent) -> void:
 		var mm: InputEventMouseMotion = event
 		if self.pointer_down and not self.long_press_triggered:
 			var dist: float = mm.position.distance_to(self.pointer_start_pos)
+			if self.memo_mode:
+				if dist >= DRAG_THRESHOLD:
+					self.is_dragging = true
+				self.accept_event()
+				return
 			if not self.is_dragging and dist >= DRAG_THRESHOLD:
 				self.is_dragging = true
 				var start_state: CellState.Type = self.states[self.active_cell]
@@ -408,6 +515,25 @@ func _gui_input(event: InputEvent) -> void:
 				self._apply_drag_segment(self.last_drag_pos, mm.position)
 				self.last_drag_pos = mm.position
 			self.accept_event()
+
+
+func _trigger_memo_tap(cid: int) -> void:
+	if cid < 0 or cid >= self.states.size():
+		return
+	var cur: CellState.Type = self.states[cid]
+	if cur != CellState.EMPTY:
+		return
+	var next_memo: bool = not bool(self.memo_cells[cid])
+	self.memo_cells[cid] = next_memo
+	if next_memo:
+		self.cell_scales[cid] = 0.84
+		self.cell_bounce_v[cid] = 7.5
+		self.sfx_pitched_requested.emit("ui_click", 1.12)
+	else:
+		self.cell_scales[cid] = 0.92
+		self.cell_bounce_v[cid] = 4.5
+		self.sfx_pitched_requested.emit("ui_click", 0.90)
+	self._mark_all_dirty()
 
 
 func _trigger_tap(cid: int) -> void:
@@ -684,12 +810,14 @@ func _rebuild_geometry_cache() -> void:
 	var h: float = self.cached_hex_size
 	var fill_rad: float = h + 0.45
 	var bevel_rad: float = h * 0.88
+	var memo_ring_rad: float = h * 0.87
 	var m: int = self.coords.size()
 	self.cached_centers.resize(m)
 	self.cached_fill_polys.clear()
 	self.cached_bevel_top.clear()
 	self.cached_bevel_bot.clear()
 	self.cached_lip_polys.clear()
+	self.cached_memo_ring_polys.clear()
 	self.cached_lip_rids = PackedInt32Array()
 	var inner_edges: PackedVector2Array = PackedVector2Array()
 	var region_edges: PackedVector2Array = PackedVector2Array()
@@ -708,6 +836,12 @@ func _rebuild_geometry_cache() -> void:
 		for k in range(0, 6):
 			fp[k] = center + UNIT_HEX[k] * fill_rad
 		self.cached_fill_polys.append(fp)
+		var mr: PackedVector2Array = PackedVector2Array()
+		mr.resize(7)
+		for k in range(0, 6):
+			mr[k] = center + UNIT_HEX[k] * memo_ring_rad
+		mr[6] = mr[0]
+		self.cached_memo_ring_polys.append(mr)
 		var bt: PackedVector2Array = PackedVector2Array([center + UNIT_HEX[3] * bevel_rad, center + UNIT_HEX[4] * bevel_rad, center + UNIT_HEX[5] * bevel_rad, center + UNIT_HEX[0] * bevel_rad])
 		self.cached_bevel_top.append(bt)
 		var bb: PackedVector2Array = PackedVector2Array([center + UNIT_HEX[0] * bevel_rad, center + UNIT_HEX[1] * bevel_rad, center + UNIT_HEX[2] * bevel_rad, center + UNIT_HEX[3] * bevel_rad])
@@ -910,7 +1044,11 @@ func _draw_terrain(c: Control) -> void:
 	var lane_dim_tint: Color = Color(0.20, 0.14, 0.10, 0.08)
 	for li in range(0, self.cached_lip_polys.size()):
 		var lrid: int = int(self.cached_lip_rids[li]) % PALETTE.size()
-		c.draw_colored_polygon(self.cached_lip_polys[li], self.cached_lip_cols[lrid])
+		var lip_col: Color = self.cached_dim_lip_cols[lrid] if self.memo_mode else self.cached_lip_cols[lrid]
+		c.draw_colored_polygon(self.cached_lip_polys[li], lip_col)
+	var memo_ring_w: float = maxf(2.4, h * 0.11)
+	var memo_inner_glow: Color = Color(1.0, 1.0, 1.0, 0.14)
+	var memo_ring_col: Color = Color(1.0, 1.0, 1.0, 0.94)
 	for i in range(0, self.coords.size()):
 		var center: Vector2 = self.cached_centers[i]
 		var rid: int = int(self.regions[i]) % PALETTE.size()
@@ -918,15 +1056,20 @@ func _draw_terrain(c: Control) -> void:
 		var sc: float = float(self.cell_scales[i])
 		var is_trampled: bool = st == CellState.CROSS and float(self.cell_reveal_delay[i]) <= 0.0
 		var is_rock: bool = st == CellState.WRONG_CROSS
+		var is_memo_hi: bool = self.memo_mode and st == CellState.EMPTY and i < self.memo_cells.size() and bool(self.memo_cells[i])
+		var use_dim: bool = self.memo_mode and not is_memo_hi
 		if is_trampled or is_rock:
-			var pit_col: Color = self.cached_pit_cols[rid] if is_trampled else self.cached_rock_pit_cols[rid]
+			var pit_col: Color = self.cached_dim_pit_cols[rid] if is_trampled else self.cached_dim_rock_pit_cols[rid] if use_dim else self.cached_pit_cols[rid] if is_trampled else self.cached_rock_pit_cols[rid]
 			c.draw_colored_polygon(self.cached_fill_polys[i], pit_col)
 			c.draw_polyline(self.cached_bevel_top[i], pit_top_shadow, bevel_w * 1.15, true)
 			c.draw_polyline(self.cached_bevel_bot[i], pit_bot_light, 1.6, true)
 		else:
-			c.draw_colored_polygon(self.cached_fill_polys[i], PALETTE[rid])
-			c.draw_polyline(self.cached_bevel_top[i], self.cached_top_hi_cols[rid], bevel_w, true)
-			c.draw_polyline(self.cached_bevel_bot[i], self.cached_bot_sh_cols[rid], bevel_w, true)
+			var fill_col: Color = self.cached_dim_fill_cols[rid] if use_dim else PALETTE[rid]
+			var top_hi_col: Color = self.cached_dim_top_hi_cols[rid] if use_dim else self.cached_top_hi_cols[rid]
+			var bot_sh_col: Color = self.cached_dim_bot_sh_cols[rid] if use_dim else self.cached_bot_sh_cols[rid]
+			c.draw_colored_polygon(self.cached_fill_polys[i], fill_col)
+			c.draw_polyline(self.cached_bevel_top[i], top_hi_col, bevel_w, true)
+			c.draw_polyline(self.cached_bevel_bot[i], bot_sh_col, bevel_w, true)
 		if self.active_guide_axis >= 0:
 			var v: Vector2i = self.coords[i]
 			var lane_val: int = int(v.x) if self.active_guide_axis == 0 else -int(v.x) - int(v.y) if self.active_guide_axis == 1 else int(v.y)
@@ -938,9 +1081,12 @@ func _draw_terrain(c: Control) -> void:
 			if self.wrong_flash_cell != i or self.wrong_flash_timer <= 0.0:
 				self._draw_buried_rock(c, center, tile_diam * 0.28 * sc)
 		elif is_trampled:
-			self._draw_trampled_grass(c, center, tile_diam * 0.29 * sc, rid, i)
+			self._draw_trampled_grass(c, center, tile_diam * 0.29 * sc, rid, i, use_dim)
 		elif st == CellState.EMPTY:
-			self._draw_meadow_grass(c, center, tile_diam * 0.28 * sc, rid, i)
+			self._draw_meadow_grass(c, center, tile_diam * 0.28 * sc, rid, i, use_dim)
+		if is_memo_hi and i < self.cached_memo_ring_polys.size():
+			c.draw_colored_polygon(self.cached_fill_polys[i], memo_inner_glow)
+			c.draw_polyline(self.cached_memo_ring_polys[i], memo_ring_col, memo_ring_w, true)
 	if not self.cached_inner_edges.is_empty():
 		c.draw_multiline(self.cached_inner_edges, Color(1.0, 1.0, 1.0, 0.36), 1.2, true)
 	if not self.cached_region_edges.is_empty():
@@ -949,12 +1095,12 @@ func _draw_terrain(c: Control) -> void:
 		c.draw_multiline(self.cached_outer_edges, Color("#8A6D5C"), 2.8, true)
 
 
-func _draw_meadow_grass(c: Control, center: Vector2, rad: float, rid: int, seed_id: int) -> void:
+func _draw_meadow_grass(c: Control, center: Vector2, rad: float, rid: int, seed_id: int, dimmed: bool = false) -> void:
 	if rad <= 1.0:
 		return
 	var style: int = int(GRASS_STYLE_BY_COLOR[rid % GRASS_STYLE_BY_COLOR.size()])
-	var g_dark: Color = self.cached_grass_dark_cols[rid]
-	var g_hi: Color = self.cached_grass_hi_cols[rid]
+	var g_dark: Color = self.cached_dim_grass_dark_cols[rid] if dimmed else self.cached_grass_dark_cols[rid]
+	var g_hi: Color = self.cached_dim_grass_hi_cols[rid] if dimmed else self.cached_grass_hi_cols[rid]
 	var ox: float = float(seed_id * 17 % 5 - 2) * 0.45
 	var cx: float = center.x + ox
 	var base_y: float = center.y + rad * 0.38
@@ -1014,10 +1160,10 @@ func _draw_meadow_grass(c: Control, center: Vector2, rad: float, rid: int, seed_
 		c.draw_circle(Vector2(cx, center.y - rad * 0.48), maxf(1.8, rad * 0.16), g_hi)
 
 
-func _draw_trampled_grass(c: Control, center: Vector2, rad: float, rid: int, seed_id: int) -> void:
+func _draw_trampled_grass(c: Control, center: Vector2, rad: float, rid: int, seed_id: int, dimmed: bool = false) -> void:
 	if rad <= 1.0:
 		return
-	var tr_col: Color = self.cached_trampled_cols[rid]
+	var tr_col: Color = self.cached_dim_trampled_cols[rid] if dimmed else self.cached_trampled_cols[rid]
 	var crease_col: Color = Color(0.22, 0.16, 0.12, 0.24)
 	var flip: float = 1.0 if seed_id % 2 == 0 else -1.0
 	var w: float = maxf(1.8, rad * 0.20)
@@ -1105,8 +1251,22 @@ func _draw_dynamic(c: Control) -> void:
 		var draw_pos: Vector2 = center + shake_offset + Vector2(0.0, jump_y)
 		c.draw_set_transform(draw_pos, idle_rot, Vector2(1.0 - breath, 1.0 + breath))
 		var dst: Rect2 = Rect2(Vector2(-draw_sz * 0.5, -draw_sz * 0.5), Vector2(draw_sz, draw_sz))
-		c.draw_texture_rect(tex, dst, false)
+		if self.memo_mode:
+			c.draw_texture_rect(tex, dst, false, Color(0.84, 0.82, 0.80, 0.92))
+		else:
+			c.draw_texture_rect(tex, dst, false)
 		c.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	if self.memo_afterimage_timer > 0.0 and not self.memo_afterimage_cells.is_empty():
+		var ratio: float = clampf(self.memo_afterimage_timer / MEMO_AFTERIMAGE_DURATION, 0.0, 1.0)
+		var ease: float = ratio * ratio
+		var ring_w: float = maxf(2.4, h * 0.11)
+		var ghost_fill: Color = Color(1.0, 1.0, 1.0, 0.22 * ease)
+		var ghost_ring: Color = Color(1.0, 1.0, 1.0, 0.90 * ease)
+		for cid_var: int in self.memo_afterimage_cells:
+			var cid: int = int(cid_var)
+			if cid >= 0 and cid < self.cached_fill_polys.size() and cid < self.cached_memo_ring_polys.size():
+				c.draw_colored_polygon(self.cached_fill_polys[cid], ghost_fill)
+				c.draw_polyline(self.cached_memo_ring_polys[cid], ghost_ring, ring_w, true)
 	if self.wrong_flash_cell >= 0 and self.wrong_flash_timer > 0.0:
 		var wc: Vector2 = self.cached_centers[self.wrong_flash_cell]
 		var w_shake: Vector2 = Vector2(sin(self.pulse_time * 65.0) * 4.5, 0.0)
