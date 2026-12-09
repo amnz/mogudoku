@@ -115,14 +115,12 @@ func _ready() -> void:
 	self._terrain_canvas = Control.new()
 	self._terrain_canvas.set_anchors_preset(Control.PRESET_FULL_RECT)
 	self._terrain_canvas.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var terrain_cb: Callable = self._draw_terrain
-	self._terrain_canvas.draw.connect(terrain_cb.bind(self._terrain_canvas))
+	self._terrain_canvas.draw.connect(func(): self._draw_terrain(self._terrain_canvas))
 	self.add_child(self._terrain_canvas)
 	self._dynamic_canvas = Control.new()
 	self._dynamic_canvas.set_anchors_preset(Control.PRESET_FULL_RECT)
 	self._dynamic_canvas.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var dynamic_cb: Callable = self._draw_dynamic
-	self._dynamic_canvas.draw.connect(dynamic_cb.bind(self._dynamic_canvas))
+	self._dynamic_canvas.draw.connect(func(): self._draw_dynamic(self._dynamic_canvas))
 	self.add_child(self._dynamic_canvas)
 
 

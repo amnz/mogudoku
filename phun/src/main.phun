@@ -259,13 +259,13 @@ class Main extends Control
 
     public function _notification(int $what): void
     {
-        if ($what === NOTIFICATION_APPLICATION_PAUSED || $what === NOTIFICATION_APPLICATION_FOCUS_OUT) {
+        if ($what === self::NOTIFICATION_APPLICATION_PAUSED || $what === self::NOTIFICATION_APPLICATION_FOCUS_OUT) {
             $this->timer_running = false;
-        } elseif ($what === NOTIFICATION_APPLICATION_RESUMED || $what === NOTIFICATION_APPLICATION_FOCUS_IN) {
+        } elseif ($what === self::NOTIFICATION_APPLICATION_RESUMED || $what === self::NOTIFICATION_APPLICATION_FOCUS_IN) {
             if ($this->current_screen === Screen::GAME && $this->hex_board_view !== null && !$this->hex_board_view->is_solved && !$this->is_generating && $this->modal_layer->get_child_count() === 0) {
                 $this->timer_running = true;
             }
-        } elseif ($what === NOTIFICATION_WM_GO_BACK_REQUEST) {
+        } elseif ($what === self::NOTIFICATION_WM_GO_BACK_REQUEST) {
             if ($this->modal_layer->get_child_count() > 0) {
                 $this->_close_modals();
             } elseif ($this->current_screen === Screen::SPLASH) {
@@ -353,8 +353,7 @@ class Main extends Control
         $bg = new Control();
         $bg->set_anchors_preset(Control::PRESET_FULL_RECT);
         $bg->mouse_filter = Control::MOUSE_FILTER_IGNORE;
-        $bg_cb = $this->_draw_bg_honeycomb(...);
-        $bg->draw->connect($bg_cb->bind($bg));
+        $bg->draw->connect(fn() => $this->_draw_bg_honeycomb($bg));
         $this->add_child($bg);
 
         $this->_build_splash_view();
@@ -507,8 +506,7 @@ class Main extends Control
         $emb_box = new Control();
         $emb_box->custom_minimum_size = new Vector2(212, 212);
         $emb_box->mouse_filter = Control::MOUSE_FILTER_IGNORE;
-        $emb_cb = $this->_draw_splash_emblem(...);
-        $emb_box->draw->connect($emb_cb->bind($emb_box));
+        $emb_box->draw->connect(fn() => $this->_draw_splash_emblem($emb_box));
         $emb_center->add_child($emb_box);
 
         $this->splash_mole_rect = new TextureRect();
@@ -660,8 +658,7 @@ class Main extends Control
         $this->title_home_bg = new Control();
         $this->title_home_bg->set_anchors_preset(Control::PRESET_FULL_RECT);
         $this->title_home_bg->mouse_filter = Control::MOUSE_FILTER_IGNORE;
-        $home_bg_cb = $this->_draw_home_meadow_bg(...);
-        $this->title_home_bg->draw->connect($home_bg_cb->bind($this->title_home_bg));
+        $this->title_home_bg->draw->connect(fn() => $this->_draw_home_meadow_bg($this->title_home_bg));
         $this->title_view->add_child($this->title_home_bg);
 
         // Main stack (reserves bottom 84px for bottom navigation bar)

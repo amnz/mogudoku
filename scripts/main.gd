@@ -249,8 +249,7 @@ func _build_root_ui() -> void:
 	var bg: Control = Control.new()
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var bg_cb: Callable = self._draw_bg_honeycomb
-	bg.draw.connect(bg_cb.bind(bg))
+	bg.draw.connect(func(): self._draw_bg_honeycomb(bg))
 	self.add_child(bg)
 	self._build_splash_view()
 	self._build_title_view()
@@ -360,8 +359,7 @@ func _build_splash_view() -> void:
 	var emb_box: Control = Control.new()
 	emb_box.custom_minimum_size = Vector2(212, 212)
 	emb_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var emb_cb: Callable = self._draw_splash_emblem
-	emb_box.draw.connect(emb_cb.bind(emb_box))
+	emb_box.draw.connect(func(): self._draw_splash_emblem(emb_box))
 	emb_center.add_child(emb_box)
 	self.splash_mole_rect = TextureRect.new()
 	self.splash_mole_rect.texture = self.tex_mole_happy
@@ -477,8 +475,7 @@ func _build_title_view() -> void:
 	self.title_home_bg = Control.new()
 	self.title_home_bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	self.title_home_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var home_bg_cb: Callable = self._draw_home_meadow_bg
-	self.title_home_bg.draw.connect(home_bg_cb.bind(self.title_home_bg))
+	self.title_home_bg.draw.connect(func(): self._draw_home_meadow_bg(self.title_home_bg))
 	self.title_view.add_child(self.title_home_bg)
 	var margin: MarginContainer = MarginContainer.new()
 	margin.set_anchors_preset(Control.PRESET_FULL_RECT)

@@ -16,7 +16,7 @@ static func _ensure_init() -> void:
 		return
 	if not Engine.has_singleton("AndroidRuntime"):
 		return
-	var android_runtime: Object = Engine.get_singleton("AndroidRuntime")
+	var android_runtime = Engine.get_singleton("AndroidRuntime")
 	if android_runtime == null:
 		return
 	var activity = android_runtime.getActivity()
