@@ -1,0 +1,9 @@
+<?php
+
+enum CellState: int
+{
+    case EMPTY = 0;
+    case CROSS = 1;
+    case MOLE = 2;
+    case WRONG_CROSS = 3;
+}

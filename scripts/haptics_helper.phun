@@ -1,0 +1,87 @@
+<?php
+
+class HapticsHelper extends RefCounted
+{
+    private static bool $_initialized = false;
+    private static mixed $_android_vibrator = null;
+    private static mixed $_vib_effect_cls = null;
+    private static mixed $_vib_attrs = null;
+    private static bool $_use_vib_effect = false;
+
+    private static function _ensure_init(): void
+    {
+        if (self::$_initialized) {
+            return;
+        }
+        self::$_initialized = true;
+        if (OS::get_name() !== 'Android') {
+            return;
+        }
+        if (!Engine::has_singleton('AndroidRuntime')) {
+            return;
+        }
+        $android_runtime = Engine::get_singleton('AndroidRuntime');
+        if ($android_runtime === null) {
+            return;
+        }
+        $activity = $android_runtime->getActivity();
+        if ($activity === null) {
+            return;
+        }
+        $vib = $activity->getSystemService('vibrator');
+        if ($vib === null) {
+            return;
+        }
+        if (!$vib->hasVibrator()) {
+            return;
+        }
+        self::$_android_vibrator = $vib;
+        $ver = JavaClassWrapper::wrap('android.os.Build$VERSION');
+        $sdk = ($ver !== null) ? (int) $ver->SDK_INT : 0;
+        if ($sdk >= 26) {
+            self::$_vib_effect_cls = JavaClassWrapper::wrap('android.os.VibrationEffect');
+            if (self::$_vib_effect_cls !== null) {
+                self::$_use_vib_effect = true;
+            }
+        }
+        // Android 13+ (API 33+): Explicitly tag game feedback as USAGE_MEDIA so Android
+        // does not auto-classify short one-shots as USAGE_TOUCH (which is silenced when
+        // the user disables system touch/keyboard haptics).
+        if ($sdk >= 33) {
+            $va_cls = JavaClassWrapper::wrap('android.os.VibrationAttributes');
+            if ($va_cls !== null) {
+                self::$_vib_attrs = $va_cls->createForUsage($va_cls->USAGE_MEDIA);
+            }
+        }
+    }
+
+    public static function vibrate(int $duration_ms, int $amplitude = -1): void
+    {
+        $ms = maxi(1, $duration_ms);
+        if (OS::has_feature('web')) {
+            JavaScriptBridge::eval(
+                sprintf("if(typeof navigator!=='undefined'&&navigator.vibrate){navigator.vibrate(%d);}", $ms),
+                true
+            );
+            return;
+        }
+        self::_ensure_init();
+        if (self::$_android_vibrator !== null) {
+            if (self::$_use_vib_effect && self::$_vib_effect_cls !== null) {
+                $amp = ($amplitude >= 1) ? clampi($amplitude, 1, 255) : -1;
+                $effect = self::$_vib_effect_cls->createOneShot($ms, $amp);
+                if ($effect !== null) {
+                    if (self::$_vib_attrs !== null) {
+                        self::$_android_vibrator->vibrate($effect, self::$_vib_attrs);
+                    } else {
+                        self::$_android_vibrator->vibrate($effect);
+                    }
+                    return;
+                }
+            }
+            self::$_android_vibrator->vibrate($ms);
+            return;
+        }
+        Input::vibrate_handheld($ms);
+    }
+}

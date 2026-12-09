@@ -37,3 +37,10 @@ app/android/
 
 # build-stage-set のプール（生成の途中経過。再開に使う。コミットしない）
 tools/pool*/
+
+# --- PhunGD ---
+# `phungd gen-stubs --from-godot` / Godot ツールメニューから再生成可能
+/stubs/godot_stubs.php
+/stubs/godot_stubs_*.php
+/stubs/godot_api_types.json
+

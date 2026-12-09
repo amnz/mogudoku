@@ -1,0 +1,10 @@
+<?php
+
+enum Screen: int
+{
+    case SPLASH = 0;
+    case TITLE = 1;
+    case STAGES = 2;
+    case DAILY_CALENDAR = 3;
+    case GAME = 4;
+}

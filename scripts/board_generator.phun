@@ -1,0 +1,496 @@
+<?php
+
+class BoardGenerator extends RefCounted
+{
+    /** @var GDArray<Vector2i> */
+    #[Init([
+        new Vector2i(-1, 0),
+        new Vector2i(1, 0),
+        new Vector2i(0, -1),
+        new Vector2i(0, 1),
+    ])]
+    public const array DIRS = [];
+
+    /**
+     * Generates a valid Mogudoku puzzle of size n x n with a guaranteed unique solution.
+     * If seed_val > 0, generation is deterministic for Daily / Stage modes.
+     *
+     * @return GDDictionary<string, mixed>
+     */
+    public static function generate(int $n, int $seed_val = 0): GDDictionary
+    {
+        $rng = new RandomNumberGenerator();
+        if ($seed_val > 0) {
+            $rng->seed = $seed_val;
+        } else {
+            $rng->randomize();
+        }
+
+        $max_restarts = 200;
+        for ($_restart = 0; $_restart < $max_restarts; $_restart++) {
+            $sol_cols = self::_place_moles($n, $rng);
+            if ($sol_cols->is_empty()) {
+                continue;
+            }
+
+            /** @var GDDictionary<Vector2i, bool> $sol_dict */
+            $sol_dict = dict();
+            /** @var GDArray<Vector2i> $sol_vec */
+            $sol_vec = collect();
+            for ($r = 0; $r < $n; $r++) {
+                /** @var Vector2i $pos */
+                $pos = new Vector2i($r, $sol_cols[$r]);
+                $sol_dict[$pos] = true;
+                $sol_vec->append($pos);
+            }
+
+            $regions = self::_grow_regions($n, $sol_cols, $rng);
+            if ($regions->is_empty()) {
+                continue;
+            }
+
+            for ($_step = 0; $_step < 60; $_step++) {
+                $sols = self::_count_solutions($regions, $n, 2);
+                if ($sols->size() === 1) {
+                    return dict([
+                        'size' => $n,
+                        'regions' => $regions,
+                        'solution' => $sol_vec,
+                    ]);
+                }
+                if ($sols->is_empty()) {
+                    break;
+                }
+
+                /** @var GDArray $alt */
+                $alt = $sols[0];
+                if (self::_same_solution($alt, $sol_dict)) {
+                    $alt = $sols[1];
+                }
+
+                /** @var GDArray<Vector2i> $diff_cells */
+                $diff_cells = collect();
+                foreach ($alt as $cell_var) {
+                    /** @var Vector2i $cell */
+                    $cell = $cell_var;
+                    if (!$sol_dict->has($cell)) {
+                        $diff_cells->append($cell);
+                    }
+                }
+                self::_shuffle_array($diff_cells, $rng);
+
+                $repaired = false;
+                foreach ($diff_cells as $cell) {
+                    /** @var Vector2i $cell */
+                    $r = (int) $cell->x;
+                    $c = (int) $cell->y;
+                    $old_rid = (int) $regions[$r][$c];
+                    /** @var GDArray<int> $nb_list */
+                    $nb_list = collect();
+                    foreach (self::DIRS as $dir) {
+                        /** @var Vector2i $dir */
+                        $nr = $r + (int) $dir->x;
+                        $nc = $c + (int) $dir->y;
+                        if ($nr >= 0 && $nr < $n && $nc >= 0 && $nc < $n) {
+                            $nrid = (int) $regions[$nr][$nc];
+                            if ($nrid !== $old_rid && !$nb_list->has($nrid)) {
+                                $nb_list->append($nrid);
+                            }
+                        }
+                    }
+
+                    if ($nb_list->is_empty()) {
+                        continue;
+                    }
+                    if (!self::_is_connected($regions, $n, $old_rid, $cell)) {
+                        continue;
+                    }
+
+                    $nb_list->sort();
+                    /** @var GDDictionary<int, bool> $alt_rids */
+                    $alt_rids = dict();
+                    foreach ($alt as $acell_var) {
+                        /** @var Vector2i $acell */
+                        $acell = $acell_var;
+                        if ($acell !== $cell) {
+                            $alt_rids[$regions[$acell->x][$acell->y]] = true;
+                        }
+                    }
+
+                    /** @var GDArray<int> $kill_rids */
+                    $kill_rids = collect();
+                    /** @var GDArray<int> $other_rids */
+                    $other_rids = collect();
+                    foreach ($nb_list as $rid) {
+                        if ($alt_rids->has($rid)) {
+                            $kill_rids->append($rid);
+                        } else {
+                            $other_rids->append($rid);
+                        }
+                    }
+
+                    if (!$kill_rids->is_empty()) {
+                        $regions[$r][$c] = $kill_rids[$rng->randi() % $kill_rids->size()];
+                    } else {
+                        $regions[$r][$c] = $other_rids[$rng->randi() % $other_rids->size()];
+                    }
+                    $repaired = true;
+                    break;
+                }
+
+                if (!$repaired) {
+                    break;
+                }
+            }
+        }
+
+        // Fallback with next seed if deterministic seed happened to exhaust restarts
+        if ($seed_val > 0) {
+            return self::generate($n, $seed_val + 7919);
+        }
+        return self::generate($n, 0);
+    }
+
+    /**
+     * @return GDArray<int>
+     */
+    private static function _place_moles(int $n, RandomNumberGenerator $rng): GDArray
+    {
+        /** @var GDArray<int> $solution */
+        $solution = collect();
+        $solution->resize($n);
+        $solution->fill(-1);
+        if (self::_place_moles_bt(0, $n, $solution, $rng)) {
+            return $solution;
+        }
+        return collect();
+    }
+
+    /**
+     * @param GDArray<int> $solution
+     */
+    private static function _place_moles_bt(int $row, int $n, GDArray $solution, RandomNumberGenerator $rng): bool
+    {
+        if ($row === $n) {
+            return true;
+        }
+        /** @var GDArray<int> $cands */
+        $cands = collect();
+        for ($c = 0; $c < $n; $c++) {
+            $cands->append($c);
+        }
+        self::_shuffle_array($cands, $rng);
+
+        foreach ($cands as $c_var) {
+            $c = (int) $c_var;
+            $used = false;
+            for ($prev_r = 0; $prev_r < $row; $prev_r++) {
+                if ((int) $solution[$prev_r] === $c) {
+                    $used = true;
+                    break;
+                }
+            }
+            if ($used) {
+                continue;
+            }
+            if ($row > 0 && absi((int) $solution[$row - 1] - $c) <= 1) {
+                continue;
+            }
+            $solution[$row] = $c;
+            if (self::_place_moles_bt($row + 1, $n, $solution, $rng)) {
+                return true;
+            }
+            $solution[$row] = -1;
+        }
+        return false;
+    }
+
+    /**
+     * @param GDArray<int> $sol_cols
+     */
+    private static function _grow_regions(int $n, GDArray $sol_cols, RandomNumberGenerator $rng): GDArray
+    {
+        /** @var GDArray $regions */
+        $regions = collect();
+        for ($r = 0; $r < $n; $r++) {
+            /** @var GDArray<int> $row_arr */
+            $row_arr = collect();
+            $row_arr->resize($n);
+            $row_arr->fill(-1);
+            $regions->append($row_arr);
+        }
+
+        /** @var GDArray $frontiers */
+        $frontiers = collect();
+        for ($i = 0; $i < $n; $i++) {
+            $frontiers->append(collect());
+        }
+
+        for ($r = 0; $r < $n; $r++) {
+            $c = (int) $sol_cols[$r];
+            $regions[$r][$c] = $r;
+            foreach (self::DIRS as $dir) {
+                /** @var Vector2i $dir */
+                $nr = $r + (int) $dir->x;
+                $nc = $c + (int) $dir->y;
+                if ($nr >= 0 && $nr < $n && $nc >= 0 && $nc < $n) {
+                    $frontiers[$r]->append(new Vector2i($nr, $nc));
+                }
+            }
+        }
+
+        $filled = $n;
+        $total = $n * $n;
+        while ($filled < $total) {
+            /** @var GDArray<int> $active */
+            $active = collect();
+            for ($i = 0; $i < $n; $i++) {
+                if (!$frontiers[$i]->is_empty()) {
+                    $active->append($i);
+                }
+            }
+            if ($active->is_empty()) {
+                return collect();
+            }
+
+            $rid = (int) $active[$rng->randi() % $active->size()];
+            /** @var GDArray $f_arr */
+            $f_arr = $frontiers[$rid];
+            $idx = $rng->randi() % $f_arr->size();
+            /** @var Vector2i $cell */
+            $cell = $f_arr[$idx];
+            $f_arr->remove_at($idx);
+
+            if ((int) $regions[$cell->x][$cell->y] !== -1) {
+                continue;
+            }
+            $regions[$cell->x][$cell->y] = $rid;
+            $filled += 1;
+
+            foreach (self::DIRS as $dir) {
+                /** @var Vector2i $dir */
+                $nr = (int) $cell->x + (int) $dir->x;
+                $nc = (int) $cell->y + (int) $dir->y;
+                if ($nr >= 0 && $nr < $n && $nc >= 0 && $nc < $n && (int) $regions[$nr][$nc] === -1) {
+                    $f_arr->append(new Vector2i($nr, $nc));
+                }
+            }
+        }
+
+        return $regions;
+    }
+
+    private static function _is_connected(GDArray $regions, int $n, int $rid, Vector2i $exclude): bool
+    {
+        /** @var GDDictionary $cells */
+        $cells = dict();
+        /** @var Vector2i $start */
+        $start = new Vector2i(-1, -1);
+        for ($r = 0; $r < $n; $r++) {
+            for ($c = 0; $c < $n; $c++) {
+                /** @var Vector2i $pos */
+                $pos = new Vector2i($r, $c);
+                if ((int) $regions[$r][$c] === $rid && $pos !== $exclude) {
+                    $cells[$pos] = true;
+                    if ($start->x === -1) {
+                        $start = $pos;
+                    }
+                }
+            }
+        }
+        if ($cells->is_empty()) {
+            return false;
+        }
+
+        /** @var GDDictionary $visited */
+        $visited = dict([$start => true]);
+        /** @var GDArray<Vector2i> $stack */
+        $stack = collect([$start]);
+        while (!$stack->is_empty()) {
+            /** @var Vector2i $cur */
+            $cur = $stack->pop_back();
+            foreach (self::DIRS as $dir) {
+                /** @var Vector2i $dir */
+                /** @var Vector2i $nb */
+                $nb = $cur->add($dir);
+                if ($cells->has($nb) && !$visited->has($nb)) {
+                    $visited[$nb] = true;
+                    $stack->append($nb);
+                }
+            }
+        }
+
+        return $visited->size() === $cells->size();
+    }
+
+    private static function _count_solutions(GDArray $regions, int $n, int $limit): GDArray
+    {
+        /** @var GDArray $region_cells */
+        $region_cells = collect();
+        for ($i = 0; $i < $n; $i++) {
+            $region_cells->append(collect());
+        }
+        for ($r = 0; $r < $n; $r++) {
+            for ($c = 0; $c < $n; $c++) {
+                $region_cells[$regions[$r][$c]]->append(new Vector2i($r, $c));
+            }
+        }
+
+        /** @var GDArray<bool> $used_rows */
+        $used_rows = collect();
+        $used_rows->resize($n);
+        $used_rows->fill(false);
+
+        /** @var GDArray<bool> $used_cols */
+        $used_cols = collect();
+        $used_cols->resize($n);
+        $used_cols->fill(false);
+
+        /** @var GDArray<bool> $used_regions */
+        $used_regions = collect();
+        $used_regions->resize($n);
+        $used_regions->fill(false);
+
+        /** @var GDArray $adj_count */
+        $adj_count = collect();
+        for ($r = 0; $r < $n; $r++) {
+            /** @var GDArray<int> $arow */
+            $arow = collect();
+            $arow->resize($n);
+            $arow->fill(0);
+            $adj_count->append($arow);
+        }
+
+        /** @var GDArray<Vector2i> $placed */
+        $placed = collect();
+        /** @var GDArray $solutions */
+        $solutions = collect();
+
+        self::_solve_mrv(0, $n, $limit, $region_cells, $used_rows, $used_cols, $used_regions, $adj_count, $placed, $solutions);
+        return $solutions;
+    }
+
+    /**
+     * @param GDArray<bool> $used_rows
+     * @param GDArray<bool> $used_cols
+     * @param GDArray<bool> $used_regions
+     * @param GDArray<Vector2i> $placed
+     */
+    private static function _solve_mrv(
+        int $depth,
+        int $n,
+        int $limit,
+        GDArray $region_cells,
+        GDArray $used_rows,
+        GDArray $used_cols,
+        GDArray $used_regions,
+        GDArray $adj_count,
+        GDArray $placed,
+        GDArray $solutions
+    ): void {
+        if ($solutions->size() >= $limit) {
+            return;
+        }
+        if ($depth === $n) {
+            $solutions->append($placed->duplicate());
+            return;
+        }
+
+        $best_reg = -1;
+        /** @var GDArray<Vector2i> $best_cands */
+        $best_cands = collect();
+        $min_len = 9999;
+
+        for ($reg = 0; $reg < $n; $reg++) {
+            if ($used_regions[$reg]) {
+                continue;
+            }
+            /** @var GDArray<Vector2i> $cands */
+            $cands = collect();
+            foreach ($region_cells[$reg] as $cell_var) {
+                /** @var Vector2i $cell */
+                $cell = $cell_var;
+                $r = (int) $cell->x;
+                $c = (int) $cell->y;
+                if (!$used_rows[$r] && !$used_cols[$c] && (int) $adj_count[$r][$c] === 0) {
+                    $cands->append($cell);
+                }
+            }
+            $l = $cands->size();
+            if ($l === 0) {
+                return;
+            }
+            if ($l < $min_len) {
+                $min_len = $l;
+                $best_reg = $reg;
+                $best_cands = $cands;
+                if ($min_len === 1) {
+                    break;
+                }
+            }
+        }
+
+        $used_regions[$best_reg] = true;
+        foreach ($best_cands as $cell) {
+            /** @var Vector2i $cell */
+            $r = (int) $cell->x;
+            $c = (int) $cell->y;
+            $used_rows[$r] = true;
+            $used_cols[$c] = true;
+            for ($dr = -1; $dr <= 1; $dr++) {
+                $nr = $r + $dr;
+                if ($nr >= 0 && $nr < $n) {
+                    for ($dc = -1; $dc <= 1; $dc++) {
+                        $nc = $c + $dc;
+                        if ($nc >= 0 && $nc < $n) {
+                            $adj_count[$nr][$nc] += 1;
+                        }
+                    }
+                }
+            }
+            $placed->append($cell);
+            self::_solve_mrv($depth + 1, $n, $limit, $region_cells, $used_rows, $used_cols, $used_regions, $adj_count, $placed, $solutions);
+            $placed->pop_back();
+            for ($dr = -1; $dr <= 1; $dr++) {
+                $nr = $r + $dr;
+                if ($nr >= 0 && $nr < $n) {
+                    for ($dc = -1; $dc <= 1; $dc++) {
+                        $nc = $c + $dc;
+                        if ($nc >= 0 && $nc < $n) {
+                            $adj_count[$nr][$nc] -= 1;
+                        }
+                    }
+                }
+            }
+            $used_rows[$r] = false;
+            $used_cols[$c] = false;
+            if ($solutions->size() >= $limit) {
+                break;
+            }
+        }
+        $used_regions[$best_reg] = false;
+    }
+
+    private static function _same_solution(GDArray $sol_arr, GDDictionary $sol_dict): bool
+    {
+        if ($sol_arr->size() !== $sol_dict->size()) {
+            return false;
+        }
+        foreach ($sol_arr as $cell) {
+            if (!$sol_dict->has($cell)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static function _shuffle_array(GDArray $arr, RandomNumberGenerator $rng): void
+    {
+        for ($i = $arr->size() - 1; $i > 0; $i--) {
+            $j = $rng->randi() % ($i + 1);
+            $tmp = $arr[$i];
+            $arr[$i] = $arr[$j];
+            $arr[$j] = $tmp;
+        }
+    }
+}

@@ -1,0 +1,729 @@
+<?php
+
+class HexStageMap extends Control
+{
+    #[Signal('stage_id: int')]
+    public Signal $stage_selected;
+
+    public const float HEX_R = 56.0;
+    public const float DX = 96.9948; // sqrt(3) * 56.0
+    public const float DY = 84.0;    // 1.5 * 56.0
+
+    // Symmetric 8-stage periodic S-curve on a pointy-top honeycomb lattice.
+    // Every consecutive step shares a real hexagon edge and scales infinitely!
+    public const array LATTICE_PATTERN = [
+        [0, -1.0], [0, 0.0], [0, 1.0],
+        [1, 1.5],
+        [2, 1.0], [2, 0.0], [2, -1.0],
+        [3, -1.5],
+    ];
+
+    #[Init([
+        [
+            'name' => 'エリア1  みどりの草原', 'short' => '入門', 'sub' => '幅5・1~3', 'width_lbl' => '幅5',
+            'start' => 1, 'end' => 3,
+            'fill' => new Color('#8FD18E'), 'lip' => new Color('#5DA35C'), 'soft' => new Color('#CBEBC9'),
+            'bg_hex' => new Color('#C5E8BC'), 'open_edge' => new Color('#A4D1A3'),
+            'text' => new Color('#224E22'), 'pill_bg' => new Color('#398856'), 'bg_tint' => new Color('#DFF4D4'),
+        ],
+        [
+            'name' => 'エリア2  そらいろの丘', 'short' => '初級', 'sub' => '幅7・4~12', 'width_lbl' => '幅7',
+            'start' => 4, 'end' => 12,
+            'fill' => new Color('#7DC4E8'), 'lip' => new Color('#4E98BE'), 'soft' => new Color('#C8E6F7'),
+            'bg_hex' => new Color('#BEE2F4'), 'open_edge' => new Color('#99CBE5'),
+            'text' => new Color('#1A4661'), 'pill_bg' => new Color('#317FA8'), 'bg_tint' => new Color('#D9EEFA'),
+        ],
+        [
+            'name' => 'エリア3  ひまわり野原', 'short' => '中級', 'sub' => '幅9・13~21', 'width_lbl' => '幅9',
+            'start' => 13, 'end' => 21,
+            'fill' => new Color('#F7D46B'), 'lip' => new Color('#CCA33B'), 'soft' => new Color('#FCEBB5'),
+            'bg_hex' => new Color('#F8E3A8'), 'open_edge' => new Color('#E2C672'),
+            'text' => new Color('#5C4110'), 'pill_bg' => new Color('#C68A1C'), 'bg_tint' => new Color('#FBF1CF'),
+        ],
+        [
+            'name' => 'エリア4  さくらの森', 'short' => '達人', 'sub' => '幅11・22~30', 'width_lbl' => '幅11',
+            'start' => 22, 'end' => 30,
+            'fill' => new Color('#F5A3B7'), 'lip' => new Color('#CA7489'), 'soft' => new Color('#FAD2DC'),
+            'bg_hex' => new Color('#F7CCD8'), 'open_edge' => new Color('#E2A6B5'),
+            'text' => new Color('#632336'), 'pill_bg' => new Color('#C45774'), 'bg_tint' => new Color('#FCE2EA'),
+        ],
+    ])]
+    public const array BIOMES = [];
+
+    public ?Font $font_bold = null;
+    public ?Font $font_extrabold = null;
+    public ?Texture2D $tex_mole_happy = null;
+
+    /** @var GDArray<GDDictionary<string, mixed>> */
+    public GDArray|array $nodes = [];
+
+    /** @var GDArray<GDDictionary<string, mixed>> */
+    public GDArray|array $banners = [];
+
+    /** @var GDDictionary<string, mixed> */
+    public GDDictionary|array $future_node = [];
+
+    /** @var GDDictionary<string, bool> */
+    public GDDictionary|array $occupied_keys = [];
+    public int $total_rows = 20;
+    public int $next_stage_id = 1;
+    public float $top_pad = 96.0;
+    public float $bottom_pad = 150.0;
+
+    public int $pressed_stage_id = -1;
+    public Vector2 $press_pos = Vector2::ZERO;
+    public float $anim_time = 0.0;
+
+    public function _ready(): void
+    {
+        $this->mouse_filter = Control::MOUSE_FILTER_PASS;
+        if (ResourceLoader::exists('res://assets/fonts/MPLUSRounded1c-Bold.ttf')) {
+            $this->font_bold = load('res://assets/fonts/MPLUSRounded1c-Bold.ttf');
+        }
+        if (ResourceLoader::exists('res://assets/fonts/MPLUSRounded1c-ExtraBold.ttf')) {
+            $this->font_extrabold = load('res://assets/fonts/MPLUSRounded1c-ExtraBold.ttf');
+        }
+        if (ResourceLoader::exists('res://assets/mole_happy.png')) {
+            $this->tex_mole_happy = load('res://assets/mole_happy.png');
+        }
+        $this->_build_layout(null);
+    }
+
+    public function _process(float $delta): void
+    {
+        if ($this->is_visible_in_tree()) {
+            $this->anim_time += $delta;
+            $this->queue_redraw();
+        }
+    }
+
+    public function refresh_data(?StatsManager $stats_mgr): void
+    {
+        $this->_build_layout($stats_mgr);
+        $this->queue_redraw();
+    }
+
+    private function _build_layout(?StatsManager $stats_mgr): void
+    {
+        $this->nodes->clear();
+        $this->banners->clear();
+        $this->occupied_keys->clear();
+
+        // Find next uncleared stage (frontier)
+        $this->next_stage_id = 0;
+        if ($stats_mgr !== null) {
+            for ($sid = 1; $sid <= StatsManager::TOTAL_STAGES; $sid++) {
+                if (!$stats_mgr->is_stage_cleared($sid)) {
+                    $this->next_stage_id = $sid;
+                    break;
+                }
+            }
+        } else {
+            $this->next_stage_id = 1;
+        }
+
+        $cur_row = 1;
+        for ($b_idx = 0; $b_idx < self::BIOMES->size(); $b_idx++) {
+            /** @var GDDictionary<string, mixed> $b */
+            $b = self::BIOMES[$b_idx];
+            if ($cur_row % 2 !== 0) {
+                $cur_row += 1;
+            }
+            $this->banners->append(dict(['biome_idx' => $b_idx, 'row' => (float) $cur_row - 1.12]));
+
+            $start_id = (int) $b['start'];
+            $end_id = (int) $b['end'];
+            $cnt = $end_id - $start_id + 1;
+            $start_row = $cur_row;
+            $max_r = $cur_row;
+
+            for ($i = 0; $i < $cnt; $i++) {
+                $cyc = intdiv($i, 8);
+                $rem = $i % 8;
+                /** @var GDArray $pat */
+                $pat = self::LATTICE_PATTERN[$rem];
+                $r = $start_row + $cyc * 4 + (int) $pat[0];
+                $c = (float) $pat[1];
+                $sid = $start_id + $i;
+                $st_kind = 'open';
+                $time_str = (string) $b['width_lbl'];
+
+                if ($stats_mgr !== null && $stats_mgr->is_stage_cleared($sid)) {
+                    $rec = $stats_mgr->get_stage_record($sid);
+                    $st_kind = (bool) ($rec['no_mistake'] ?? false) ? 'star' : 'clear';
+                    $bt = (float) ($rec['best_time'] ?? -1.0);
+                    $time_str = self::_short_time($bt);
+                } elseif ($sid === $this->next_stage_id) {
+                    $st_kind = 'next';
+                    $time_str = 'NEXT!';
+                }
+
+                $this->nodes->append(dict([
+                    'id' => $sid,
+                    'row' => $r,
+                    'col' => $c,
+                    'biome_idx' => $b_idx,
+                    'state' => $st_kind,
+                    'time_str' => $time_str,
+                ]));
+                $this->occupied_keys[self::_lattice_key($r, $c)] = true;
+                if ($r > $max_r) {
+                    $max_r = $r;
+                }
+            }
+
+            $cur_row = $max_r + 2;
+            if ($cur_row % 2 !== 0) {
+                $cur_row += 1;
+            }
+        }
+
+        // Future expansion preview hex right next to the final stage
+        if (!$this->nodes->is_empty()) {
+            /** @var GDDictionary<string, mixed> $last_n */
+            $last_n = $this->nodes[$this->nodes->size() - 1];
+            $fr = (int) $last_n['row'] + 1;
+            $fc = (float) $last_n['col'] + ((float) $last_n['col'] < 0.0 ? 0.5 : -0.5);
+            $this->future_node = dict(['row' => $fr, 'col' => $fc]);
+            $this->occupied_keys[self::_lattice_key($fr, $fc)] = true;
+            $this->total_rows = $fr + 1;
+        } else {
+            $this->total_rows = 10;
+        }
+
+        $total_h = $this->top_pad + (float) $this->total_rows * self::DY + $this->bottom_pad;
+        $this->custom_minimum_size = new Vector2(0.0, $total_h);
+    }
+
+    private static function _lattice_key(int $r, float $c): string
+    {
+        return sprintf('%d_%d', $r, (int) roundf($c * 2.0));
+    }
+
+    private static function _short_time(float $sec): string
+    {
+        if ($sec < 0.0) {
+            return '--:--';
+        }
+        $total_s = (int) floorf($sec);
+        $mins = intdiv($total_s, 60);
+        $rem_s = $total_s % 60;
+        return sprintf('%02d:%02d', $mins, $rem_s);
+    }
+
+    private function _node_pos(float $row, float $col): Vector2
+    {
+        $cx = $this->size->x * 0.5;
+        return new Vector2($cx + $col * self::DX, $this->top_pad + $row * self::DY);
+    }
+
+    public function get_biome_scroll_y(int $biome_idx): float
+    {
+        if ($biome_idx >= 0 && $biome_idx < $this->banners->size()) {
+            $r = (float) $this->banners[$biome_idx]['row'];
+            return maxf(0.0, $this->top_pad + $r * self::DY - 210.0);
+        }
+        return 0.0;
+    }
+
+    public function get_stage_scroll_y(int $stage_id): float
+    {
+        foreach ($this->nodes as $n_var) {
+            /** @var GDDictionary<string, mixed> $n */
+            $n = $n_var;
+            if ((int) $n['id'] === $stage_id) {
+                $y = $this->top_pad + (float) $n['row'] * self::DY;
+                return maxf(0.0, $y - 280.0);
+            }
+        }
+        return 0.0;
+    }
+
+    public function get_active_biome_for_scroll(float $scroll_y): int
+    {
+        $probe_y = $scroll_y + 180.0;
+        $active = 0;
+        for ($i = 0; $i < $this->banners->size(); $i++) {
+            $by = $this->top_pad + (float) $this->banners[$i]['row'] * self::DY;
+            if ($probe_y >= $by - 30.0) {
+                $active = $i;
+            }
+        }
+        return $active;
+    }
+
+    private static function _pointy_hex(Vector2 $center, float $rad): PackedVector2Array
+    {
+        /** @var PackedVector2Array $pts */
+        $pts = new PackedVector2Array();
+        $pts->resize(6);
+        for ($i = 0; $i < 6; $i++) {
+            $a = deg_to_rad(60.0 * (float) $i - 30.0);
+            $pts[$i] = $center->add(new Vector2(cos($a) * $rad, sin($a) * $rad));
+        }
+        return $pts;
+    }
+
+    private function _hit_test(Vector2 $pos): int
+    {
+        foreach ($this->nodes as $n_var) {
+            /** @var GDDictionary<string, mixed> $n */
+            $n = $n_var;
+            $p = $this->_node_pos((float) $n['row'], (float) $n['col']);
+            if ($pos->distance_squared_to($p) > self::HEX_R * self::HEX_R * 1.15) {
+                continue;
+            }
+            $poly = self::_pointy_hex($p, self::HEX_R - 2.0);
+            if (Geometry2D::is_point_in_polygon($pos, $poly)) {
+                return (int) $n['id'];
+            }
+        }
+        return -1;
+    }
+
+    public function _gui_input(InputEvent $event): void
+    {
+        if ($event instanceof InputEventMouseButton) {
+            /** @var InputEventMouseButton $mb */
+            $mb = $event;
+            if ($mb->button_index === MOUSE_BUTTON_LEFT) {
+                if ($mb->pressed) {
+                    $this->press_pos = $mb->position;
+                    $this->pressed_stage_id = $this->_hit_test($mb->position);
+                    if ($this->pressed_stage_id > 0) {
+                        $this->queue_redraw();
+                    }
+                } else {
+                    $chosen = $this->pressed_stage_id;
+                    $this->pressed_stage_id = -1;
+                    $this->queue_redraw();
+                    if ($chosen > 0 && $mb->position->distance_to($this->press_pos) <= 18.0) {
+                        if ($this->_hit_test($mb->position) === $chosen) {
+                            $this->stage_selected->emit($chosen);
+                            $this->accept_event();
+                        }
+                    }
+                }
+            }
+        } elseif ($event instanceof InputEventMouseMotion && $this->pressed_stage_id > 0) {
+            /** @var InputEventMouseMotion $mm */
+            $mm = $event;
+            if ($mm->position->distance_to($this->press_pos) > 14.0) {
+                $this->pressed_stage_id = -1;
+                $this->queue_redraw();
+            }
+        }
+    }
+
+    public function _draw(): void
+    {
+        if ($this->size->x < 40.0 || $this->size->y < 40.0) {
+            return;
+        }
+
+        /** @var Font $f_bold */
+        $f_bold = ($this->font_bold !== null) ? $this->font_bold : $this->get_theme_default_font();
+        /** @var Font $f_extra */
+        $f_extra = ($this->font_extrabold !== null) ? $this->font_extrabold : $f_bold;
+
+        // 1. Smooth vertical multi-biome world backdrop gradient
+        $this->_draw_biome_backdrop();
+
+        // 2. Ambient interlocking honeycomb terrain hexes around the trail
+        $this->_draw_ambient_hexes();
+
+        // 3. Continuous connecting trails (within biomes + curved bridges across biomes)
+        $this->_draw_trails();
+
+        // 4. Stage Hex Nodes (3D tactile hexagons)
+        $this->_draw_stage_nodes($f_extra, $f_bold);
+
+        // 5. Glowing stepping-stone connector beads on shared edges
+        $this->_draw_edge_beads();
+
+        // 6. Bobbing Mole Pawn on the NEXT stage
+        $this->_draw_next_mole();
+
+        // 7. Future expansion preview hex ("つづく...")
+        $this->_draw_future_node($f_extra);
+
+        // 8. Overlap-free Area Signpost Banners
+        $this->_draw_banners($f_extra);
+    }
+
+    private function _draw_biome_backdrop(): void
+    {
+        /** @var GDArray $stops */
+        $stops = collect([
+            dict(['y' => 0.0, 'col' => new Color('#C9ECFB')]),
+        ]);
+        for ($i = 0; $i < $this->banners->size(); $i++) {
+            $by = $this->top_pad + (float) $this->banners[$i]['row'] * self::DY;
+            /** @var GDDictionary<string, mixed> $b */
+            $b = self::BIOMES[(int) $this->banners[$i]['biome_idx']];
+            $stops->append(dict(['y' => maxf(40.0, $by), 'col' => $b['bg_tint']]));
+        }
+        $stops->append(dict(['y' => $this->size->y, 'col' => new Color('#F4E4F5')]));
+
+        for ($i = 0; $i < $stops->size() - 1; $i++) {
+            $y0 = (float) $stops[$i]['y'];
+            $y1 = (float) $stops[$i + 1]['y'];
+            if ($y1 <= $y0) {
+                continue;
+            }
+            /** @var Color $c0 */
+            $c0 = $stops[$i]['col'];
+            /** @var Color $c1 */
+            $c1 = $stops[$i + 1]['col'];
+            /** @var PackedVector2Array $pts */
+            $pts = new PackedVector2Array([
+                new Vector2(0.0, $y0), new Vector2($this->size->x, $y0), new Vector2($this->size->x, $y1), new Vector2(0.0, $y1),
+            ]);
+            /** @var PackedColorArray $cols */
+            $cols = new PackedColorArray([$c0, $c0, $c1, $c1]);
+            $this->draw_polygon($pts, $cols);
+        }
+    }
+
+    private function _draw_ambient_hexes(): void
+    {
+        /** @var GDArray<float> $even_cols */
+        $even_cols = collect([-2.0, -1.0, 0.0, 1.0, 2.0]);
+        /** @var GDArray<float> $odd_cols */
+        $odd_cols = collect([-2.5, -1.5, -0.5, 0.5, 1.5, 2.5]);
+
+        for ($r = -1; $r < $this->total_rows + 2; $r++) {
+            /** @var GDArray<float> $cols */
+            $cols = ($r % 2 === 0) ? $even_cols : $odd_cols;
+            $b_idx = $this->_nearest_biome_for_row($r);
+            /** @var GDDictionary<string, mixed> $b */
+            $b = self::BIOMES[$b_idx];
+            /** @var Color $bg_col */
+            $bg_col = $b['bg_hex'];
+            /** @var Color $lip_col */
+            $lip_col = $b['lip'];
+
+            foreach ($cols as $c_var) {
+                $c = (float) $c_var;
+                if ($this->occupied_keys->has(self::_lattice_key($r, $c))) {
+                    continue;
+                }
+                $p = $this->_node_pos((float) $r, $c);
+                if ($p->x < -self::HEX_R || $p->x > $this->size->x + self::HEX_R) {
+                    continue;
+                }
+
+                $h_hash = absi($r * 37 + (int) roundf($c * 2.0) * 19);
+                $fill_a = ($h_hash % 3 === 0) ? 0.50 : 0.26;
+                $pts = self::_pointy_hex($p, self::HEX_R - 3.5);
+                $this->draw_colored_polygon($pts, new Color($bg_col->r, $bg_col->g, $bg_col->b, $fill_a));
+
+                /** @var PackedVector2Array $out */
+                $out = $pts->duplicate();
+                $out->append($pts[0]);
+                $this->draw_polyline($out, new Color(1.0, 1.0, 1.0, 0.62), 2.2, true);
+
+                // Subtle meadow tuft or tiny daisy on select ambient hexes
+                if ($h_hash % 4 === 0) {
+                    /** @var Color $gcol */
+                    $gcol = new Color($lip_col->r, $lip_col->g, $lip_col->b, 0.42);
+                    $this->draw_line($p->add(new Vector2(-7, 6)), $p->add(new Vector2(-11, -7)), $gcol, 2.4, true);
+                    $this->draw_line($p->add(new Vector2(0, 6)), $p->add(new Vector2(0, -11)), $gcol, 2.4, true);
+                    $this->draw_line($p->add(new Vector2(7, 6)), $p->add(new Vector2(11, -6)), $gcol, 2.4, true);
+                } elseif ($h_hash % 5 === 1) {
+                    $this->draw_circle($p, 6.2, new Color(1.0, 1.0, 1.0, 0.78));
+                    $this->draw_circle($p, 2.8, new Color('#F7C948', 0.90));
+                }
+            }
+        }
+    }
+
+    private function _nearest_biome_for_row(int $r): int
+    {
+        $best_idx = 0;
+        $best_dist = 9999;
+        foreach ($this->nodes as $n_var) {
+            /** @var GDDictionary<string, mixed> $n */
+            $n = $n_var;
+            $d = absi((int) $n['row'] - $r);
+            if ($d < $best_dist) {
+                $best_dist = $d;
+                $best_idx = (int) $n['biome_idx'];
+            }
+        }
+        return $best_idx;
+    }
+
+    private function _draw_trails(): void
+    {
+        for ($i = 0; $i < $this->nodes->size() - 1; $i++) {
+            /** @var GDDictionary<string, mixed> $a */
+            $a = $this->nodes[$i];
+            /** @var GDDictionary<string, mixed> $b */
+            $b = $this->nodes[$i + 1];
+            $pa = $this->_node_pos((float) $a['row'], (float) $a['col']);
+            $pb = $this->_node_pos((float) $b['row'], (float) $b['col']);
+            $is_done = ((string) $a['state'] === 'star' || (string) $a['state'] === 'clear');
+            $cross_biome = ((int) $a['biome_idx'] !== (int) $b['biome_idx']);
+
+            if ($cross_biome) {
+                // Cozy curved stepping-stone path bridging cleanly across the biome banner
+                $ctrl_x = ($pa->x + $pb->x) * 0.5 + ($pa->x > $this->size->x * 0.5 ? 58.0 : -58.0);
+                /** @var Vector2 $ctrl */
+                $ctrl = new Vector2($ctrl_x, ($pa->y + $pb->y) * 0.5);
+                /** @var PackedVector2Array $curve_pts */
+                $curve_pts = new PackedVector2Array();
+                $steps = 18;
+                for ($s = 0; $s <= $steps; $s++) {
+                    $t = (float) $s / (float) $steps;
+                    $u = 1.0 - $t;
+                    $curve_pts->append($pa->mul($u * $u)->add($ctrl->mul(2.0 * $u * $t))->add($pb->mul($t * $t)));
+                }
+                $this->draw_polyline($curve_pts, new Color(1.0, 1.0, 1.0, 0.88), 16.0, true);
+                if ($is_done) {
+                    $this->draw_polyline($curve_pts, new Color('#62B886'), 8.0, true);
+                } else {
+                    for ($s = 0; $s < $steps; $s += 2) {
+                        $this->draw_line($curve_pts[$s], $curve_pts[$s + 1], new Color('#CDBBA4'), 7.0, true);
+                    }
+                }
+            } else {
+                /** @var Color $col */
+                $col = $is_done ? new Color('#5A9E8F', 0.45) : new Color('#C9B8A3', 0.45);
+                $this->draw_line($pa->add(new Vector2(0, 4)), $pb->add(new Vector2(0, 4)), $col, 16.0, true);
+            }
+        }
+
+        // Dashed connector to future expansion hex
+        if (!$this->nodes->is_empty() && !$this->future_node->is_empty()) {
+            /** @var GDDictionary<string, mixed> $last_n */
+            $last_n = $this->nodes[$this->nodes->size() - 1];
+            $pa = $this->_node_pos((float) $last_n['row'], (float) $last_n['col']);
+            $pb = $this->_node_pos((float) $this->future_node['row'], (float) $this->future_node['col']);
+            for ($s = 0; $s < 8; $s += 2) {
+                $t0 = (float) $s / 8.0;
+                $t1 = (float) ($s + 1) / 8.0;
+                $this->draw_line($pa->lerp($pb, $t0), $pa->lerp($pb, $t1), new Color('#C9B8A3'), 6.0, true);
+            }
+        }
+    }
+
+    private function _draw_stage_nodes(Font $f_extra, Font $f_bold): void
+    {
+        foreach ($this->nodes as $n_var) {
+            /** @var GDDictionary<string, mixed> $n */
+            $n = $n_var;
+            $sid = (int) $n['id'];
+            /** @var GDDictionary<string, mixed> $b */
+            $b = self::BIOMES[(int) $n['biome_idx']];
+            $st = (string) $n['state'];
+            $is_pressed = ($this->pressed_stage_id === $sid);
+            $base_p = $this->_node_pos((float) $n['row'], (float) $n['col']);
+            /** @var Vector2 $p */
+            $p = $base_p->add($is_pressed ? new Vector2(0.0, 5.0) : Vector2::ZERO);
+
+            /** @var Color $fill_col */
+            $fill_col = new Color('#FFFDF9');
+            /** @var Color $lip_col */
+            $lip_col = $b['open_edge'];
+            /** @var Color $stroke_col */
+            $stroke_col = $b['open_edge'];
+            /** @var Color $txt_col */
+            $txt_col = new Color('#7B6558');
+            $stroke_w = 3.8;
+
+            if ($st === 'star') {
+                $fill_col = $b['fill'];
+                $lip_col = $b['lip'];
+                $stroke_col = Color::WHITE;
+                $txt_col = $b['text'];
+                $stroke_w = 4.2;
+            } elseif ($st === 'clear') {
+                $fill_col = $b['soft'];
+                $lip_col = $b['fill'];
+                $stroke_col = Color::WHITE;
+                $txt_col = $b['text'];
+                $stroke_w = 4.2;
+            } elseif ($st === 'next') {
+                $fill_col = new Color('#FFF7E6');
+                $lip_col = new Color('#F28B3C');
+                $stroke_col = new Color('#F28B3C');
+                $txt_col = new Color('#5C3A28');
+                $stroke_w = 5.0;
+            }
+
+            if ($is_pressed) {
+                $fill_col = $fill_col->darkened(0.05);
+            }
+
+            // Pulsing soft halo behind NEXT stage
+            if ($st === 'next') {
+                $pulse = 1.0 + 0.05 * sin($this->anim_time * 4.2);
+                $halo = self::_pointy_hex($base_p, (self::HEX_R + 5.0) * $pulse);
+                $this->draw_colored_polygon($halo, new Color('#F28B3C', 0.24));
+            }
+
+            // Ground shadow
+            if (!$is_pressed) {
+                $sh = self::_pointy_hex($base_p->add(new Vector2(0.0, 12.0)), self::HEX_R - 3.0);
+                $this->draw_colored_polygon($sh, new Color(0.28, 0.18, 0.12, 0.15));
+            }
+
+            // 3D bottom lip
+            $lip = self::_pointy_hex($base_p->add(new Vector2(0.0, 7.5)), self::HEX_R - 3.5);
+            $this->draw_colored_polygon($lip, $lip_col);
+
+            // Main hex face
+            $pts = self::_pointy_hex($p, self::HEX_R - 3.5);
+            $this->draw_colored_polygon($pts, $fill_col);
+
+            // Inner top sheen for cleared hexes
+            if ($st === 'star' || $st === 'clear') {
+                $hi = self::_pointy_hex($p->add(new Vector2(0.0, -3.5)), self::HEX_R - 14.5);
+                $this->draw_colored_polygon($hi, new Color(1.0, 1.0, 1.0, 0.22));
+            }
+
+            // Crisp rounded border
+            /** @var PackedVector2Array $border */
+            $border = $pts->duplicate();
+            $border->append($pts[0]);
+            $this->draw_polyline($border, $stroke_col, $stroke_w, true);
+            foreach ($pts as $pt) {
+                $this->draw_circle($pt, $stroke_w * 0.48, $stroke_col);
+            }
+
+            // Top badge (★ or ✓)
+            if ($st === 'star' || $st === 'clear') {
+                $mk_str = ($st === 'star') ? '★' : '✓';
+                /** @var Color $mk_col */
+                $mk_col = ($st === 'star') ? new Color('#FFF7CC') : new Color('#2D7D5C');
+                $mk_sz = 16;
+                $mk_w = $f_extra->get_string_size($mk_str, HORIZONTAL_ALIGNMENT_LEFT, -1, $mk_sz)->x;
+                $this->draw_string($f_extra, new Vector2($p->x - $mk_w * 0.5, $p->y - 20.0), $mk_str, HORIZONTAL_ALIGNMENT_LEFT, -1, $mk_sz, $mk_col);
+            }
+
+            // Stage number
+            $num_str = (string) $sid;
+            $num_sz = 27;
+            $num_w = $f_extra->get_string_size($num_str, HORIZONTAL_ALIGNMENT_LEFT, -1, $num_sz)->x;
+            $num_y = $p->y + (($st === 'star' || $st === 'clear') ? 9.0 : 7.0);
+            $this->draw_string($f_extra, new Vector2($p->x - $num_w * 0.5, $num_y), $num_str, HORIZONTAL_ALIGNMENT_LEFT, -1, $num_sz, $txt_col);
+
+            // Sub-label (best time / NEXT! / width)
+            $sub_str = (string) $n['time_str'];
+            $sub_sz = 13;
+            $sub_w = $f_bold->get_string_size($sub_str, HORIZONTAL_ALIGNMENT_LEFT, -1, $sub_sz)->x;
+            /** @var Color $sub_col */
+            $sub_col = ($st === 'next') ? new Color('#E57622') : new Color($txt_col->r, $txt_col->g, $txt_col->b, 0.85);
+            $this->draw_string($f_bold, new Vector2($p->x - $sub_w * 0.5, $p->y + 30.0), $sub_str, HORIZONTAL_ALIGNMENT_LEFT, -1, $sub_sz, $sub_col);
+        }
+    }
+
+    private function _draw_edge_beads(): void
+    {
+        for ($i = 0; $i < $this->nodes->size() - 1; $i++) {
+            /** @var GDDictionary<string, mixed> $a */
+            $a = $this->nodes[$i];
+            /** @var GDDictionary<string, mixed> $b */
+            $b = $this->nodes[$i + 1];
+            if ((int) $a['biome_idx'] !== (int) $b['biome_idx']) {
+                continue;
+            }
+            $pa = $this->_node_pos((float) $a['row'], (float) $a['col']);
+            $pb = $this->_node_pos((float) $b['row'], (float) $b['col']);
+            /** @var Vector2 $mid */
+            $mid = $pa->add($pb)->mul(0.5);
+            $is_done = ((string) $a['state'] === 'star' || (string) $a['state'] === 'clear');
+            /** @var GDDictionary<string, mixed> $bi */
+            $bi = self::BIOMES[(int) $a['biome_idx']];
+            /** @var Color $outer_col */
+            $outer_col = $is_done ? Color::WHITE : $bi['open_edge'];
+            /** @var Color $inner_col */
+            $inner_col = $is_done ? new Color('#FFD84D') : Color::WHITE;
+            $this->draw_circle($mid, 9.2, $outer_col);
+            $this->draw_circle($mid, 6.2, $inner_col);
+        }
+    }
+
+    private function _draw_next_mole(): void
+    {
+        if ($this->tex_mole_happy === null || $this->next_stage_id <= 0) {
+            return;
+        }
+        foreach ($this->nodes as $n_var) {
+            /** @var GDDictionary<string, mixed> $n */
+            $n = $n_var;
+            if ((int) $n['id'] === $this->next_stage_id) {
+                $p = $this->_node_pos((float) $n['row'], (float) $n['col']);
+                $bob = sin($this->anim_time * 4.4) * 3.8;
+                $m_sz = 48.0;
+                /** @var Rect2 $rect */
+                $rect = new Rect2($p->x - $m_sz * 0.5, $p->y - self::HEX_R - 16.0 + $bob, $m_sz, $m_sz);
+                $this->draw_texture_rect($this->tex_mole_happy, $rect, false);
+                break;
+            }
+        }
+    }
+
+    private function _draw_future_node(Font $f_extra): void
+    {
+        if ($this->future_node->is_empty()) {
+            return;
+        }
+        $p = $this->_node_pos((float) $this->future_node['row'], (float) $this->future_node['col']);
+        $pts = self::_pointy_hex($p, self::HEX_R - 4.0);
+        $this->draw_colored_polygon($pts, new Color(1.0, 0.992, 0.976, 0.84));
+        // Dashed outline
+        for ($i = 0; $i < 6; $i++) {
+            /** @var Vector2 $a */
+            $a = $pts[$i];
+            /** @var Vector2 $b */
+            $b = $pts[($i + 1) % 6];
+            foreach ([0.0, 0.45] as $seg) {
+                $this->draw_line($a->lerp($b, $seg), $a->lerp($b, minf(1.0, $seg + 0.32)), new Color('#C9B8A3'), 3.2, true);
+            }
+        }
+        $lbl = 'つづく...';
+        $sz = 16;
+        $w = $f_extra->get_string_size($lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, $sz)->x;
+        $this->draw_string($f_extra, new Vector2($p->x - $w * 0.5, $p->y + 6.0), $lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, $sz, new Color('#8F786C'));
+    }
+
+    private function _draw_banners(Font $f_extra): void
+    {
+        foreach ($this->banners as $bn_var) {
+            /** @var GDDictionary<string, mixed> $bn */
+            $bn = $bn_var;
+            /** @var GDDictionary<string, mixed> $b */
+            $b = self::BIOMES[(int) $bn['biome_idx']];
+            $y = $this->top_pad + (float) $bn['row'] * self::DY;
+            $text = sprintf('%s（%s）', (string) $b['name'], (string) $b['short'] . '・' . (string) $b['width_lbl']);
+            $sz = 16;
+            $tw = $f_extra->get_string_size($text, HORIZONTAL_ALIGNMENT_LEFT, -1, $sz)->x;
+            $bw = $tw + 40.0;
+            $bh = 38.0;
+            $bx = $this->size->x * 0.5 - $bw * 0.5;
+            $by = $y - $bh * 0.5;
+
+            // Shadow pill
+            $this->_draw_pill(new Rect2($bx, $by + 4.0, $bw, $bh), new Color(0.28, 0.18, 0.12, 0.17));
+            // White border pill
+            $this->_draw_pill(new Rect2($bx - 3.0, $by - 3.0, $bw + 6.0, $bh + 6.0), Color::WHITE);
+            // Main biome pill
+            $this->_draw_pill(new Rect2($bx, $by, $bw, $bh), $b['pill_bg']);
+            $this->draw_string($f_extra, new Vector2($this->size->x * 0.5 - $tw * 0.5, $y + 6.0), $text, HORIZONTAL_ALIGNMENT_LEFT, -1, $sz, Color::WHITE);
+        }
+    }
+
+    private function _draw_pill(Rect2 $rect, Color $col): void
+    {
+        $r = $rect->size->y * 0.5;
+        /** @var Vector2 $left_c */
+        $left_c = new Vector2($rect->position->x + $r, $rect->position->y + $r);
+        /** @var Vector2 $right_c */
+        $right_c = new Vector2($rect->position->x + $rect->size->x - $r, $rect->position->y + $r);
+        $this->draw_circle($left_c, $r, $col);
+        $this->draw_circle($right_c, $r, $col);
+        $this->draw_rect(new Rect2($rect->position->x + $r, $rect->position->y, $rect->size->x - $r * 2.0, $rect->size->y), $col);
+    }
+}

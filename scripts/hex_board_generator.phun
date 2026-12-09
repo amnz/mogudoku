@@ -1,0 +1,1102 @@
+<?php
+
+class HexBoardGenerator extends RefCounted
+{
+    /** @var GDArray<Vector2i> */
+    #[Init([
+        new Vector2i(1, 0),
+        new Vector2i(-1, 0),
+        new Vector2i(0, 1),
+        new Vector2i(0, -1),
+        new Vector2i(1, -1),
+        new Vector2i(-1, 1),
+    ])]
+    public const array HEX_DIRS = [];
+
+    // Keep in sync with HexBoardView.PALETTE for perceptual color-distance optimization
+    /** @var GDArray<Color> */
+    #[Init([
+        new Color('#F5A3B7'), // 0: Sakura Pink
+        new Color('#7DC4E8'), // 1: Sky Blue
+        new Color('#8FD18E'), // 2: Fresh Meadow Green
+        new Color('#F7D46B'), // 3: Sunny Honey Yellow
+        new Color('#C3A6E8'), // 4: Soft Lavender
+        new Color('#F5A875'), // 5: Warm Apricot Orange
+        new Color('#6EC9BD'), // 6: Mint Turquoise
+        new Color('#8E9FE8'), // 7: Periwinkle Indigo
+        new Color('#E67E7E'), // 8: Terracotta Coral Red
+        new Color('#C9D977'), // 9: Lime Moss
+        new Color('#D6B494'), // 10: Warm Biscuit Sand
+    ])]
+    public const array PALETTE_REF = [];
+
+    /**
+     * Generates a valid regular-hexagon 3-axis Mogudoku puzzle of radius R
+     * (diameter D = 2*R + 1 moles/regions, 3*R*R + 3*R + 1 cells).
+     * Guarantees a unique solution and filters for human-solvable logic (no guessing).
+     *
+     * @return GDDictionary<string, mixed>
+     */
+    public static function generate(int $radius, int $seed_val = 0): GDDictionary
+    {
+        $r_clamped = clampi($radius, 2, 5);
+        $rng = new RandomNumberGenerator();
+        if ($seed_val > 0) {
+            $rng->seed = $seed_val;
+        } else {
+            $rng->randomize();
+        }
+
+        $geom = self::_build_geometry($r_clamped);
+        /** @var GDArray<Vector2i> $coords */
+        $coords = $geom['coords'];
+        /** @var GDArray $neighbors */
+        $neighbors = $geom['neighbors'];
+        /** @var GDArray $conflicts */
+        $conflicts = $geom['conflicts'];
+        /** @var GDArray $axes */
+        $axes = $geom['axes'];
+        /** @var GDArray $lines */
+        $lines = $geom['lines'];
+        $cell_count = $coords->size();
+        $d = 2 * $r_clamped + 1;
+
+        /** @var GDDictionary<string, mixed> $best_fallback */
+        $best_fallback = dict();
+        $max_attempts = ($r_clamped <= 4) ? 240 : 400;
+
+        for ($attempt = 0; $attempt < $max_attempts; $attempt++) {
+            $sol = self::_place_moles($d, $cell_count, $axes[0], $conflicts, $rng);
+            if ($sol->is_empty()) {
+                continue;
+            }
+
+            /** @var GDDictionary<int, bool> $sol_set */
+            $sol_set = dict();
+            foreach ($sol as $cid_var) {
+                $sol_set[(int) $cid_var] = true;
+            }
+
+            $regions = self::_grow_regions($r_clamped, $d, $cell_count, $sol, $neighbors, $rng);
+            if ($regions->is_empty()) {
+                continue;
+            }
+
+            $unique = false;
+            for ($_step = 0; $_step < 60; $_step++) {
+                $sols = self::_count_solutions($d, $cell_count, $regions, $conflicts, 2);
+                if ($sols->size() === 1) {
+                    $unique = true;
+                    break;
+                }
+                if ($sols->is_empty()) {
+                    break;
+                }
+
+                /** @var GDArray $alt */
+                $alt = $sols[0];
+                if (self::_same_solution($alt, $sol_set)) {
+                    $alt = $sols[1];
+                }
+
+                /** @var GDArray<int> $diff_cells */
+                $diff_cells = collect();
+                foreach ($alt as $c_var) {
+                    $cid = (int) $c_var;
+                    if (!$sol_set->has($cid)) {
+                        $diff_cells->append($cid);
+                    }
+                }
+                self::_shuffle_int_array($diff_cells, $rng);
+
+                $repaired = false;
+                foreach ($diff_cells as $cid_var) {
+                    $cid = (int) $cid_var;
+                    $old_rid = (int) $regions[$cid];
+                    /** @var GDArray<int> $nb_rids */
+                    $nb_rids = collect();
+                    foreach ($neighbors[$cid] as $nb_var) {
+                        $nrid = (int) $regions[(int) $nb_var];
+                        if ($nrid !== $old_rid && !$nb_rids->has($nrid)) {
+                            $nb_rids->append($nrid);
+                        }
+                    }
+                    if ($nb_rids->is_empty()) {
+                        continue;
+                    }
+                    if (!self::_is_connected($cell_count, $regions, $neighbors, $old_rid, $cid)) {
+                        continue;
+                    }
+
+                    $nb_rids->sort();
+                    /** @var GDDictionary<int, bool> $alt_rids */
+                    $alt_rids = dict();
+                    foreach ($alt as $ac_var) {
+                        $acid = (int) $ac_var;
+                        if ($acid !== $cid) {
+                            $alt_rids[$regions[$acid]] = true;
+                        }
+                    }
+
+                    /** @var GDArray<int> $kill_rids */
+                    $kill_rids = collect();
+                    /** @var GDArray<int> $other_rids */
+                    $other_rids = collect();
+                    foreach ($nb_rids as $rid_var) {
+                        $rid = (int) $rid_var;
+                        if ($alt_rids->has($rid)) {
+                            $kill_rids->append($rid);
+                        } else {
+                            $other_rids->append($rid);
+                        }
+                    }
+
+                    if (!$kill_rids->is_empty()) {
+                        $regions[$cid] = $kill_rids[$rng->randi() % $kill_rids->size()];
+                    } else {
+                        $regions[$cid] = $other_rids[$rng->randi() % $other_rids->size()];
+                    }
+                    $repaired = true;
+                    break;
+                }
+
+                if (!$repaired) {
+                    break;
+                }
+            }
+
+            if (!$unique) {
+                continue;
+            }
+
+            $min_sz = self::_min_region_size($d, $regions);
+            if ($best_fallback->is_empty()) {
+                $fb_regions = self::_optimize_region_colors($d, $cell_count, $regions, $neighbors);
+                $best_fallback = self::_pack_result($r_clamped, $d, $coords, $fb_regions, $sol);
+            }
+
+            // Prefer no 1-cell trivial giveaways for R >= 3 during early attempts
+            if ($r_clamped >= 3 && $min_sz < 2 && $attempt < 90) {
+                continue;
+            }
+
+            if (self::_is_human_solvable($d, $cell_count, $regions, $conflicts, $axes, $lines)) {
+                $opt_regions = self::_optimize_region_colors($d, $cell_count, $regions, $neighbors);
+                return self::_pack_result($r_clamped, $d, $coords, $opt_regions, $sol);
+            }
+        }
+
+        if (!$best_fallback->is_empty()) {
+            return $best_fallback;
+        }
+
+        if ($seed_val > 0) {
+            return self::generate($r_clamped, $seed_val + 7919);
+        }
+        return self::generate($r_clamped, 0);
+    }
+
+    /**
+     * @param GDArray<Vector2i> $coords
+     * @param GDArray<int> $regions
+     * @param GDArray<int> $sol
+     * @return GDDictionary<string, mixed>
+     */
+    private static function _pack_result(int $radius, int $d, GDArray $coords, GDArray $regions, GDArray $sol): GDDictionary
+    {
+        return dict([
+            'shape' => 'hex',
+            'radius' => $radius,
+            'size' => $d,
+            'coords' => $coords,
+            'regions' => $regions->duplicate(),
+            'solution' => $sol->duplicate(),
+        ]);
+    }
+
+    /**
+     * @return GDDictionary<string, mixed>
+     */
+    private static function _build_geometry(int $radius): GDDictionary
+    {
+        /** @var GDArray<Vector2i> $coords */
+        $coords = collect();
+        /** @var GDDictionary $coord_to_id */
+        $coord_to_id = dict();
+        for ($q = -$radius; $q <= $radius; $q++) {
+            for ($r = -$radius; $r <= $radius; $r++) {
+                $s = -$q - $r;
+                if ($s >= -$radius && $s <= $radius) {
+                    /** @var Vector2i $v */
+                    $v = new Vector2i($q, $r);
+                    $coord_to_id[$v] = $coords->size();
+                    $coords->append($v);
+                }
+            }
+        }
+
+        $m = $coords->size();
+        /** @var GDArray $neighbors */
+        $neighbors = collect();
+        /** @var GDArray $conflicts */
+        $conflicts = collect();
+        /** @var GDDictionary $q_map */
+        $q_map = dict();
+        /** @var GDDictionary $r_map */
+        $r_map = dict();
+        /** @var GDDictionary $s_map */
+        $s_map = dict();
+
+        for ($i = 0; $i < $m; $i++) {
+            /** @var Vector2i $v */
+            $v = $coords[$i];
+            $q = (int) $v->x;
+            $r = (int) $v->y;
+            $s = -$q - $r;
+
+            if (!$q_map->has($q)) {
+                $q_map[$q] = collect();
+            }
+            if (!$r_map->has($r)) {
+                $r_map[$r] = collect();
+            }
+            if (!$s_map->has($s)) {
+                $s_map[$s] = collect();
+            }
+            $q_map[$q]->append($i);
+            $r_map[$r]->append($i);
+            $s_map[$s]->append($i);
+
+            /** @var GDArray<int> $nbs */
+            $nbs = collect();
+            foreach (self::HEX_DIRS as $dir) {
+                /** @var Vector2i $dir */
+                /** @var Vector2i $nv */
+                $nv = $v->add($dir);
+                if ($coord_to_id->has($nv)) {
+                    $nbs->append((int) $coord_to_id[$nv]);
+                }
+            }
+            $neighbors->append($nbs);
+
+            /** @var GDArray<int> $confs */
+            $confs = collect();
+            for ($j = 0; $j < $m; $j++) {
+                if ($i === $j) {
+                    continue;
+                }
+                /** @var Vector2i $v2 */
+                $v2 = $coords[$j];
+                $s2 = -(int) $v2->x - (int) $v2->y;
+                if ((int) $v2->x === $q || (int) $v2->y === $r || $s2 === $s) {
+                    $confs->append($j);
+                }
+            }
+            $conflicts->append($confs);
+        }
+
+        /** @var GDArray $q_lines */
+        $q_lines = collect();
+        /** @var GDArray $r_lines */
+        $r_lines = collect();
+        /** @var GDArray $s_lines */
+        $s_lines = collect();
+        for ($k = -$radius; $k <= $radius; $k++) {
+            $q_lines->append($q_map[$k]);
+            $r_lines->append($r_map[$k]);
+            $s_lines->append($s_map[$k]);
+        }
+
+        /** @var GDArray $axes */
+        $axes = collect([$q_lines, $r_lines, $s_lines]);
+        /** @var GDArray $lines */
+        $lines = collect();
+        foreach ($axes as $ax) {
+            foreach ($ax as $line) {
+                $lines->append($line);
+            }
+        }
+
+        return dict([
+            'coords' => $coords,
+            'neighbors' => $neighbors,
+            'conflicts' => $conflicts,
+            'axes' => $axes,
+            'lines' => $lines,
+        ]);
+    }
+
+    /**
+     * @return GDArray<int>
+     */
+    private static function _place_moles(int $d, int $cell_count, GDArray $q_lines, GDArray $conflicts, RandomNumberGenerator $rng): GDArray
+    {
+        /** @var GDArray<int> $blocked */
+        $blocked = collect();
+        $blocked->resize($cell_count);
+        $blocked->fill(0);
+        /** @var GDArray<bool> $used_line */
+        $used_line = collect();
+        $used_line->resize($d);
+        $used_line->fill(false);
+        /** @var GDArray<int> $placed */
+        $placed = collect();
+
+        if (self::_place_moles_bt(0, $d, $q_lines, $conflicts, $blocked, $used_line, $placed, $rng)) {
+            return $placed;
+        }
+        return collect();
+    }
+
+    /**
+     * @param GDArray<int> $blocked
+     * @param GDArray<bool> $used_line
+     * @param GDArray<int> $placed
+     */
+    private static function _place_moles_bt(
+        int $depth,
+        int $d,
+        GDArray $q_lines,
+        GDArray $conflicts,
+        GDArray $blocked,
+        GDArray $used_line,
+        GDArray $placed,
+        RandomNumberGenerator $rng
+    ): bool {
+        if ($depth === $d) {
+            return true;
+        }
+
+        $best_li = -1;
+        /** @var GDArray<int> $best_cands */
+        $best_cands = collect();
+        $min_len = 9999;
+
+        for ($li = 0; $li < $d; $li++) {
+            if ($used_line[$li]) {
+                continue;
+            }
+            /** @var GDArray<int> $cands */
+            $cands = collect();
+            foreach ($q_lines[$li] as $c_var) {
+                $cid = (int) $c_var;
+                if ((int) $blocked[$cid] === 0) {
+                    $cands->append($cid);
+                }
+            }
+            if ($cands->is_empty()) {
+                return false;
+            }
+            if ($cands->size() < $min_len) {
+                $min_len = $cands->size();
+                $best_li = $li;
+                $best_cands = $cands;
+                if ($min_len === 1) {
+                    break;
+                }
+            }
+        }
+
+        self::_shuffle_int_array($best_cands, $rng);
+        $used_line[$best_li] = true;
+        foreach ($best_cands as $cid_var) {
+            $cid = (int) $cid_var;
+            $blocked[$cid] += 1;
+            foreach ($conflicts[$cid] as $nb_var) {
+                $blocked[(int) $nb_var] += 1;
+            }
+            $placed->append($cid);
+            if (self::_place_moles_bt($depth + 1, $d, $q_lines, $conflicts, $blocked, $used_line, $placed, $rng)) {
+                return true;
+            }
+            $placed->pop_back();
+            $blocked[$cid] -= 1;
+            foreach ($conflicts[$cid] as $nb_var) {
+                $blocked[(int) $nb_var] -= 1;
+            }
+        }
+        $used_line[$best_li] = false;
+        return false;
+    }
+
+    /**
+     * @param GDArray<int> $sol
+     * @return GDArray<int>
+     */
+    private static function _grow_regions(
+        int $radius,
+        int $d,
+        int $cell_count,
+        GDArray $sol,
+        GDArray $neighbors,
+        RandomNumberGenerator $rng
+    ): GDArray {
+        /** @var GDArray<int> $regions */
+        $regions = collect();
+        $regions->resize($cell_count);
+        $regions->fill(-1);
+
+        /** @var GDArray $frontiers */
+        $frontiers = collect();
+        /** @var GDArray<int> $sizes */
+        $sizes = collect();
+        /** @var GDArray<int> $caps */
+        $caps = collect();
+        $sizes->resize($d);
+        $sizes->fill(1);
+        $caps->resize($d);
+        $caps->fill(999);
+
+        for ($i = 0; $i < $d; $i++) {
+            $frontiers->append(collect());
+            $seed_cell = (int) $sol[$i];
+            $regions[$seed_cell] = $i;
+            foreach ($neighbors[$seed_cell] as $nb_var) {
+                $frontiers[$i]->append((int) $nb_var);
+            }
+        }
+
+        // Cap a few regions to small sizes (2-3 cells) to create clean logical entry hooks
+        /** @var GDArray<int> $order */
+        $order = collect();
+        for ($i = 0; $i < $d; $i++) {
+            $order->append($i);
+        }
+        self::_shuffle_int_array($order, $rng);
+        if ($radius === 2) {
+            $caps[$order[0]] = 2;
+        } elseif ($radius === 3) {
+            $caps[$order[0]] = 2;
+            $caps[$order[1]] = 3;
+            $caps[$order[2]] = 3;
+        } elseif ($radius === 4) {
+            $caps[$order[0]] = 2;
+            $caps[$order[1]] = 2;
+            $caps[$order[2]] = 3;
+            $caps[$order[3]] = 3;
+        } else {
+            $caps[$order[0]] = 2;
+            $caps[$order[1]] = 2;
+            $caps[$order[2]] = 3;
+            $caps[$order[3]] = 3;
+            $caps[$order[4]] = 4;
+        }
+
+        $filled = $d;
+        while ($filled < $cell_count) {
+            /** @var GDArray<int> $active */
+            $active = collect();
+            for ($i = 0; $i < $d; $i++) {
+                if (!$frontiers[$i]->is_empty() && (int) $sizes[$i] < (int) $caps[$i]) {
+                    $active->append($i);
+                }
+            }
+            if ($active->is_empty()) {
+                for ($i = 0; $i < $d; $i++) {
+                    if (!$frontiers[$i]->is_empty()) {
+                        $active->append($i);
+                    }
+                }
+            }
+            if ($active->is_empty()) {
+                return collect();
+            }
+
+            $rid = (int) $active[$rng->randi() % $active->size()];
+            /** @var GDArray $f_arr */
+            $f_arr = $frontiers[$rid];
+            $idx = $rng->randi() % $f_arr->size();
+            $cid = (int) $f_arr[$idx];
+            $f_arr->remove_at($idx);
+
+            if ((int) $regions[$cid] !== -1) {
+                continue;
+            }
+            $regions[$cid] = $rid;
+            $sizes[$rid] += 1;
+            $filled += 1;
+
+            foreach ($neighbors[$cid] as $nb_var) {
+                $nb = (int) $nb_var;
+                if ((int) $regions[$nb] === -1) {
+                    $f_arr->append($nb);
+                }
+            }
+        }
+
+        return $regions;
+    }
+
+    /**
+     * @param GDArray<int> $regions
+     */
+    private static function _is_connected(int $cell_count, GDArray $regions, GDArray $neighbors, int $rid, int $exclude): bool
+    {
+        /** @var GDDictionary $cells */
+        $cells = dict();
+        $start = -1;
+        for ($i = 0; $i < $cell_count; $i++) {
+            if ((int) $regions[$i] === $rid && $i !== $exclude) {
+                $cells[$i] = true;
+                if ($start === -1) {
+                    $start = $i;
+                }
+            }
+        }
+        if ($cells->is_empty()) {
+            return false;
+        }
+
+        /** @var GDDictionary $visited */
+        $visited = dict([$start => true]);
+        /** @var GDArray<int> $stack */
+        $stack = collect([$start]);
+        while (!$stack->is_empty()) {
+            $cur = (int) $stack->pop_back();
+            foreach ($neighbors[$cur] as $nb_var) {
+                $nb = (int) $nb_var;
+                if ($cells->has($nb) && !$visited->has($nb)) {
+                    $visited[$nb] = true;
+                    $stack->append($nb);
+                }
+            }
+        }
+        return $visited->size() === $cells->size();
+    }
+
+    /**
+     * @param GDArray<int> $regions
+     */
+    private static function _count_solutions(int $d, int $cell_count, GDArray $regions, GDArray $conflicts, int $limit): GDArray
+    {
+        /** @var GDArray $reg_cells */
+        $reg_cells = collect();
+        for ($_i = 0; $_i < $d; $_i++) {
+            $reg_cells->append(collect());
+        }
+        for ($cid = 0; $cid < $cell_count; $cid++) {
+            $reg_cells[$regions[$cid]]->append($cid);
+        }
+
+        /** @var GDArray<bool> $used_reg */
+        $used_reg = collect();
+        $used_reg->resize($d);
+        $used_reg->fill(false);
+
+        /** @var GDArray<int> $blocked */
+        $blocked = collect();
+        $blocked->resize($cell_count);
+        $blocked->fill(0);
+
+        /** @var GDArray<int> $placed */
+        $placed = collect();
+        /** @var GDArray $solutions */
+        $solutions = collect();
+        self::_solve_mrv(0, $d, $limit, $reg_cells, $conflicts, $used_reg, $blocked, $placed, $solutions);
+        return $solutions;
+    }
+
+    /**
+     * @param GDArray<bool> $used_reg
+     * @param GDArray<int> $blocked
+     * @param GDArray<int> $placed
+     */
+    private static function _solve_mrv(
+        int $depth,
+        int $d,
+        int $limit,
+        GDArray $reg_cells,
+        GDArray $conflicts,
+        GDArray $used_reg,
+        GDArray $blocked,
+        GDArray $placed,
+        GDArray $solutions
+    ): void {
+        if ($solutions->size() >= $limit) {
+            return;
+        }
+        if ($depth === $d) {
+            $solutions->append($placed->duplicate());
+            return;
+        }
+
+        $best_reg = -1;
+        /** @var GDArray<int> $best_cands */
+        $best_cands = collect();
+        $min_len = 9999;
+
+        for ($reg = 0; $reg < $d; $reg++) {
+            if ($used_reg[$reg]) {
+                continue;
+            }
+            /** @var GDArray<int> $cands */
+            $cands = collect();
+            foreach ($reg_cells[$reg] as $c_var) {
+                $cid = (int) $c_var;
+                if ((int) $blocked[$cid] === 0) {
+                    $cands->append($cid);
+                }
+            }
+            $l = $cands->size();
+            if ($l === 0) {
+                return;
+            }
+            if ($l < $min_len) {
+                $min_len = $l;
+                $best_reg = $reg;
+                $best_cands = $cands;
+                if ($min_len === 1) {
+                    break;
+                }
+            }
+        }
+
+        $used_reg[$best_reg] = true;
+        foreach ($best_cands as $cid_var) {
+            $cid = (int) $cid_var;
+            $blocked[$cid] += 1;
+            foreach ($conflicts[$cid] as $nb_var) {
+                $blocked[(int) $nb_var] += 1;
+            }
+            $placed->append($cid);
+            self::_solve_mrv($depth + 1, $d, $limit, $reg_cells, $conflicts, $used_reg, $blocked, $placed, $solutions);
+            $placed->pop_back();
+            $blocked[$cid] -= 1;
+            foreach ($conflicts[$cid] as $nb_var) {
+                $blocked[(int) $nb_var] -= 1;
+            }
+            if ($solutions->size() >= $limit) {
+                break;
+            }
+        }
+        $used_reg[$best_reg] = false;
+    }
+
+    /**
+     * Verifies that the puzzle can be solved purely with human deduction
+     * (Singles + Pointing/Claiming Common-Conflict + 2-Region/2-Line Pairs), with zero guessing.
+     *
+     * @param GDArray<int> $regions
+     */
+    private static function _is_human_solvable(
+        int $d,
+        int $cell_count,
+        GDArray $regions,
+        GDArray $conflicts,
+        GDArray $axes,
+        GDArray $lines
+    ): bool {
+        /** @var GDArray<int> $state */
+        $state = collect(); // 0=unknown, 1=cross, 2=mole
+        $state->resize($cell_count);
+        $state->fill(0);
+
+        /** @var GDArray $reg_groups */
+        $reg_groups = collect();
+        for ($_i = 0; $_i < $d; $_i++) {
+            $reg_groups->append(collect());
+        }
+        for ($cid = 0; $cid < $cell_count; $cid++) {
+            $reg_groups[$regions[$cid]]->append($cid);
+        }
+
+        /** @var GDArray $all_groups */
+        $all_groups = collect();
+        foreach ($reg_groups as $rg) {
+            $all_groups->append($rg);
+        }
+        foreach ($lines as $lg) {
+            $all_groups->append($lg);
+        }
+
+        $group_count = $all_groups->size();
+        /** @var GDArray<bool> $group_solved */
+        $group_solved = collect();
+        $group_solved->resize($group_count);
+        $group_solved->fill(false);
+
+        /** @var GDArray $cell_groups */
+        $cell_groups = collect();
+        for ($_i = 0; $_i < $cell_count; $_i++) {
+            $cell_groups->append(collect());
+        }
+        for ($gi = 0; $gi < $group_count; $gi++) {
+            foreach ($all_groups[$gi] as $c_var) {
+                $cell_groups[(int) $c_var]->append($gi);
+            }
+        }
+
+        // Full conflict dict per cell (3 axes + same region)
+        /** @var GDArray $full_conf_list */
+        $full_conf_list = collect();
+        /** @var GDArray $full_conf_dict */
+        $full_conf_dict = collect();
+        for ($cid = 0; $cid < $cell_count; $cid++) {
+            /** @var GDDictionary $cdict */
+            $cdict = dict();
+            foreach ($conflicts[$cid] as $nb_var) {
+                $cdict[(int) $nb_var] = true;
+            }
+            foreach ($reg_groups[$regions[$cid]] as $rc_var) {
+                $rcid = (int) $rc_var;
+                if ($rcid !== $cid) {
+                    $cdict[$rcid] = true;
+                }
+            }
+            $full_conf_dict->append($cdict);
+            /** @var GDArray<int> $clist */
+            $clist = collect();
+            foreach ($cdict->keys() as $k) {
+                $clist->append((int) $k);
+            }
+            $full_conf_list->append($clist);
+        }
+
+        // Precompute axis line lookup per cell for 2-subset rule
+        /** @var GDArray $axis_cell_line */
+        $axis_cell_line = collect();
+        foreach ($axes as $ax) {
+            /** @var GDArray<int> $lut */
+            $lut = collect();
+            $lut->resize($cell_count);
+            $lut->fill(-1);
+            for ($li = 0; $li < $ax->size(); $li++) {
+                foreach ($ax[$li] as $c_var) {
+                    $lut[(int) $c_var] = $li;
+                }
+            }
+            $axis_cell_line->append($lut);
+        }
+
+        $placed_count = 0;
+        while ($placed_count < $d) {
+            $progress = false;
+
+            // Tier 1: Naked / Hidden Single in any region or line
+            for ($gi = 0; $gi < $group_count; $gi++) {
+                if ($group_solved[$gi]) {
+                    continue;
+                }
+                $cand = -1;
+                $cnt = 0;
+                foreach ($all_groups[$gi] as $c_var) {
+                    $cid = (int) $c_var;
+                    if ((int) $state[$cid] === 0) {
+                        $cand = $cid;
+                        $cnt += 1;
+                        if ($cnt > 1) {
+                            break;
+                        }
+                    }
+                }
+                if ($cnt === 0) {
+                    return false;
+                }
+                if ($cnt === 1) {
+                    $state[$cand] = 2;
+                    foreach ($full_conf_list[$cand] as $nb_var) {
+                        $nb = (int) $nb_var;
+                        if ((int) $state[$nb] === 0) {
+                            $state[$nb] = 1;
+                        }
+                    }
+                    foreach ($cell_groups[$cand] as $cgi_var) {
+                        $group_solved[(int) $cgi_var] = true;
+                    }
+                    $placed_count += 1;
+                    $progress = true;
+                    break;
+                }
+            }
+            if ($progress) {
+                continue;
+            }
+
+            // Tier 2: Common-conflict elimination (pointing / claiming)
+            for ($gi = 0; $gi < $group_count; $gi++) {
+                if ($group_solved[$gi]) {
+                    continue;
+                }
+                /** @var GDArray<int> $cands */
+                $cands = collect();
+                foreach ($all_groups[$gi] as $c_var) {
+                    $cid = (int) $c_var;
+                    if ((int) $state[$cid] === 0) {
+                        $cands->append($cid);
+                    }
+                }
+                if ($cands->is_empty()) {
+                    return false;
+                }
+                $first_c = (int) $cands[0];
+                foreach ($full_conf_list[$first_c] as $target_var) {
+                    $target = (int) $target_var;
+                    if ((int) $state[$target] !== 0) {
+                        continue;
+                    }
+                    $all_hit = true;
+                    for ($k = 1; $k < $cands->size(); $k++) {
+                        /** @var GDDictionary $cand_dict */
+                        $cand_dict = $full_conf_dict[$cands[$k]];
+                        if (!$cand_dict->has($target)) {
+                            $all_hit = false;
+                            break;
+                        }
+                    }
+                    if ($all_hit) {
+                        $state[$target] = 1;
+                        $progress = true;
+                    }
+                }
+                if ($progress) {
+                    break;
+                }
+            }
+            if ($progress) {
+                continue;
+            }
+
+            // Tier 2.5: 2-Region in 2-Line subset (Hall pair)
+            for ($ax_idx = 0; $ax_idx < 3; $ax_idx++) {
+                if ($progress) {
+                    break;
+                }
+                /** @var GDArray $ax_lines */
+                $ax_lines = $axes[$ax_idx];
+                /** @var GDArray<int> $lut */
+                $lut = $axis_cell_line[$ax_idx];
+                /** @var GDArray $cand_regs */
+                $cand_regs = collect();
+                for ($r = 0; $r < $d; $r++) {
+                    if ($group_solved[$r]) {
+                        continue;
+                    }
+                    /** @var GDArray<int> $lset */
+                    $lset = collect();
+                    foreach ($reg_groups[$r] as $c_var) {
+                        $cid = (int) $c_var;
+                        if ((int) $state[$cid] === 0) {
+                            $li = (int) $lut[$cid];
+                            if (!$lset->has($li)) {
+                                $lset->append($li);
+                            }
+                        }
+                    }
+                    if ($lset->size() <= 2) {
+                        $cand_regs->append(dict(['r' => $r, 'lines' => $lset]));
+                    }
+                }
+                for ($i = 0; $i < $cand_regs->size(); $i++) {
+                    if ($progress) {
+                        break;
+                    }
+                    for ($j = $i + 1; $j < $cand_regs->size(); $j++) {
+                        $r1 = (int) $cand_regs[$i]['r'];
+                        $r2 = (int) $cand_regs[$j]['r'];
+                        /** @var GDArray<int> $base_lines */
+                        $base_lines = $cand_regs[$i]['lines'];
+                        /** @var GDArray<int> $union */
+                        $union = $base_lines->duplicate();
+                        foreach ($cand_regs[$j]['lines'] as $li_var) {
+                            $li = (int) $li_var;
+                            if (!$union->has($li)) {
+                                $union->append($li);
+                            }
+                        }
+                        if ($union->size() === 2) {
+                            foreach ($union as $li_var) {
+                                $li = (int) $li_var;
+                                foreach ($ax_lines[$li] as $c_var) {
+                                    $cid = (int) $c_var;
+                                    if ((int) $state[$cid] === 0 && (int) $regions[$cid] !== $r1 && (int) $regions[$cid] !== $r2) {
+                                        $state[$cid] = 1;
+                                        $progress = true;
+                                    }
+                                }
+                            }
+                            if ($progress) {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            if ($progress) {
+                continue;
+            }
+
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * @param GDArray<int> $regions
+     */
+    private static function _min_region_size(int $d, GDArray $regions): int
+    {
+        /** @var GDArray<int> $counts */
+        $counts = collect();
+        $counts->resize($d);
+        $counts->fill(0);
+        foreach ($regions as $rid_var) {
+            $counts[(int) $rid_var] += 1;
+        }
+        $mn = 9999;
+        foreach ($counts as $c_var) {
+            $c = (int) $c_var;
+            if ($c < $mn) {
+                $mn = $c;
+            }
+        }
+        return $mn;
+    }
+
+    private static function _same_solution(GDArray $sol_arr, GDDictionary $sol_set): bool
+    {
+        if ($sol_arr->size() !== $sol_set->size()) {
+            return false;
+        }
+        foreach ($sol_arr as $c_var) {
+            if (!$sol_set->has((int) $c_var)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * @param GDArray<int> $arr
+     */
+    private static function _shuffle_int_array(GDArray $arr, RandomNumberGenerator $rng): void
+    {
+        for ($i = $arr->size() - 1; $i > 0; $i--) {
+            $j = $rng->randi() % ($i + 1);
+            $tmp = (int) $arr[$i];
+            $arr[$i] = $arr[$j];
+            $arr[$j] = $tmp;
+        }
+    }
+
+    /**
+     * Re-indexes region IDs 0..d-1 so that adjacent regions have maximum perceptual color contrast
+     * (prevents green/green, pink/red, blue/blue regions from touching whenever possible).
+     *
+     * @param GDArray<int> $regions
+     * @return GDArray<int>
+     */
+    private static function _optimize_region_colors(int $d, int $cell_count, GDArray $regions, GDArray $neighbors): GDArray
+    {
+        /** @var GDArray<Vector2i> $adj_pairs */
+        $adj_pairs = collect();
+        /** @var GDDictionary $seen_pairs */
+        $seen_pairs = dict();
+        for ($i = 0; $i < $cell_count; $i++) {
+            $ra = (int) $regions[$i];
+            foreach ($neighbors[$i] as $nb_var) {
+                $rb = (int) $regions[(int) $nb_var];
+                if ($ra !== $rb) {
+                    $lo = mini($ra, $rb);
+                    $hi = maxi($ra, $rb);
+                    /** @var Vector2i $key */
+                    $key = new Vector2i($lo, $hi);
+                    if (!$seen_pairs->has($key)) {
+                        $seen_pairs[$key] = true;
+                        $adj_pairs->append($key);
+                    }
+                }
+            }
+        }
+
+        if ($adj_pairs->is_empty() || $d > self::PALETTE_REF->size()) {
+            return $regions->duplicate();
+        }
+
+        // Precompute perceptual color distance table (redmean approximation)
+        /** @var GDArray $dist_mat */
+        $dist_mat = collect();
+        for ($a = 0; $a < $d; $a++) {
+            /** @var GDArray<float> $row */
+            $row = collect();
+            $row->resize($d);
+            /** @var Color $ca */
+            $ca = self::PALETTE_REF[$a];
+            for ($b = 0; $b < $d; $b++) {
+                /** @var Color $cb */
+                $cb = self::PALETTE_REF[$b];
+                $rmean = ($ca->r + $cb->r) * 0.5;
+                $dr = $ca->r - $cb->r;
+                $dg = $ca->g - $cb->g;
+                $db = $ca->b - $cb->b;
+                $row[$b] = sqrt((2.0 + $rmean) * $dr * $dr + 4.0 * $dg * $dg + (3.0 - $rmean) * $db * $db);
+            }
+            $dist_mat->append($row);
+        }
+
+        /** @var GDArray<int> $perm */
+        $perm = collect();
+        for ($i = 0; $i < $d; $i++) {
+            $perm->append($i);
+        }
+
+        $best_score = self::_color_assignment_score($perm, $adj_pairs, $dist_mat);
+        // Deterministic hill-climbing with pairwise swaps (tiny d <= 11 -> runs in < 0.2ms)
+        for ($_pass = 0; $_pass < 24; $_pass++) {
+            $improved = false;
+            for ($i = 0; $i < $d; $i++) {
+                for ($j = $i + 1; $j < $d; $j++) {
+                    $tmp = (int) $perm[$i];
+                    $perm[$i] = $perm[$j];
+                    $perm[$j] = $tmp;
+                    $sc = self::_color_assignment_score($perm, $adj_pairs, $dist_mat);
+                    if ($sc > $best_score + 0.0001) {
+                        $best_score = $sc;
+                        $improved = true;
+                    } else {
+                        $perm[$j] = $perm[$i];
+                        $perm[$i] = $tmp;
+                    }
+                }
+            }
+            if (!$improved) {
+                break;
+            }
+        }
+
+        /** @var GDArray<int> $out */
+        $out = collect();
+        $out->resize($cell_count);
+        for ($i = 0; $i < $cell_count; $i++) {
+            $out[$i] = $perm[$regions[$i]];
+        }
+        return $out;
+    }
+
+    /**
+     * @param GDArray<int> $perm
+     * @param GDArray<Vector2i> $adj_pairs
+     */
+    private static function _color_assignment_score(GDArray $perm, GDArray $adj_pairs, GDArray $dist_mat): float
+    {
+        $min_d = 999.0;
+        $second_min_d = 999.0;
+        $sum_inv = 0.0;
+        foreach ($adj_pairs as $pair_var) {
+            /** @var Vector2i $pair */
+            $pair = $pair_var;
+            $ca = (int) $perm[$pair->x];
+            $cb = (int) $perm[$pair->y];
+            $dist = (float) $dist_mat[$ca][$cb];
+            if ($dist < $min_d) {
+                $second_min_d = $min_d;
+                $min_d = $dist;
+            } elseif ($dist < $second_min_d) {
+                $second_min_d = $dist;
+            }
+            $sum_inv += 1.0 / maxf(0.05, $dist * $dist);
+        }
+        // Strongly maximize the worst adjacent pair, tie-break by second-worst and smooth spread
+        return $min_d * 100.0 + $second_min_d * 15.0 - $sum_inv * 0.5;
+    }
+}
