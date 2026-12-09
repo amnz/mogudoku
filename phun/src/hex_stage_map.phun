@@ -11,6 +11,7 @@ class HexStageMap extends Control
 
     // Symmetric 8-stage periodic S-curve on a pointy-top honeycomb lattice.
     // Every consecutive step shares a real hexagon edge and scales infinitely!
+    /** @var GDArray<GDArray<int|float>> */
     public const array LATTICE_PATTERN = [
         [0, -1.0], [0, 0.0], [0, 1.0],
         [1, 1.5],
@@ -18,6 +19,7 @@ class HexStageMap extends Control
         [3, -1.5],
     ];
 
+    /** @var GDArray<GDDictionary<string, mixed>> */
     #[Init([
         [
             'name' => 'エリア1  みどりの草原', 'short' => '入門', 'sub' => '幅5・1~3', 'width_lbl' => '幅5',
