@@ -285,21 +285,19 @@ class HexBoardView extends Control
         $this->_terrain_canvas = new Control();
         $this->_terrain_canvas->set_anchors_preset(Control::PRESET_FULL_RECT);
         $this->_terrain_canvas->mouse_filter = Control::MOUSE_FILTER_IGNORE;
-        $terrain_cb = $this->_draw_terrain(...);
-        $this->_terrain_canvas->draw->connect($terrain_cb->bind($this->_terrain_canvas));
+        $this->_terrain_canvas->draw->connect(fn() => $this->_draw_terrain($this->_terrain_canvas));
         $this->add_child($this->_terrain_canvas);
 
         $this->_dynamic_canvas = new Control();
         $this->_dynamic_canvas->set_anchors_preset(Control::PRESET_FULL_RECT);
         $this->_dynamic_canvas->mouse_filter = Control::MOUSE_FILTER_IGNORE;
-        $dynamic_cb = $this->_draw_dynamic(...);
-        $this->_dynamic_canvas->draw->connect($dynamic_cb->bind($this->_dynamic_canvas));
+        $this->_dynamic_canvas->draw->connect(fn() => $this->_draw_dynamic($this->_dynamic_canvas));
         $this->add_child($this->_dynamic_canvas);
     }
 
     public function _notification(int $what): void
     {
-        if ($what === NOTIFICATION_RESIZED && !$this->coords->is_empty()) {
+        if ($what === self::NOTIFICATION_RESIZED && !$this->coords->is_empty()) {
             $this->_rebuild_geometry_cache();
             $this->_mark_all_dirty();
         }

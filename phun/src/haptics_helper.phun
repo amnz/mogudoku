@@ -20,6 +20,7 @@ class HapticsHelper extends RefCounted
         if (!Engine::has_singleton('AndroidRuntime')) {
             return;
         }
+        /** @var mixed $android_runtime */
         $android_runtime = Engine::get_singleton('AndroidRuntime');
         if ($android_runtime === null) {
             return;
