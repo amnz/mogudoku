@@ -6,8 +6,8 @@ signal stage_selected(stage_id: int)
 const HEX_R: float = 56.0
 const DX: float = 96.9948
 const DY: float = 84.0
-const LATTICE_PATTERN = [[0, -1.0], [0, 0.0], [0, 1.0], [1, 1.5], [2, 1.0], [2, 0.0], [2, -1.0], [3, -1.5]]
-const BIOMES = [{
+const LATTICE_PATTERN: Array = [[0, -1.0], [0, 0.0], [0, 1.0], [1, 1.5], [2, 1.0], [2, 0.0], [2, -1.0], [3, -1.5]]
+const BIOMES: Array = [{
 	"name": "エリア1  みどりの草原",
 	"short": "入門",
 	"sub": "幅5・1~3",
