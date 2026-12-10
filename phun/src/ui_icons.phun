@@ -43,6 +43,8 @@ class UiIcons extends RefCounted
             self::_draw_help($ctrl, $c, $s, $color);
         } elseif ($icon_name === 'trophy') {
             self::_draw_trophy($ctrl, $c, $s, $color);
+        } elseif ($icon_name === 'medal') {
+            self::_draw_medal($ctrl, $c, $s, $color);
         } elseif ($icon_name === 'star') {
             self::_draw_star($ctrl, $c, $s, $color);
         } elseif ($icon_name === 'home') {
@@ -334,6 +336,16 @@ class UiIcons extends RefCounted
             $pts[$i] = $c->add(new Vector2(cos($ang) * $r, sin($ang) * $r));
         }
         $ctrl->draw_colored_polygon($pts, $col);
+    }
+
+    private static function _draw_medal(Control $ctrl, Vector2 $c, float $s, Color $col): void
+    {
+        $w = maxf(1.6, $s * 0.13);
+        $medallion = $c->add(new Vector2(0.0, $s * 0.30));
+        self::_draw_round_line($ctrl, $c->add(new Vector2(-$s * 0.43, -$s * 0.78)), $c->add(new Vector2(-$s * 0.14, -$s * 0.24)), $col, $w);
+        self::_draw_round_line($ctrl, $c->add(new Vector2($s * 0.43, -$s * 0.78)), $c->add(new Vector2($s * 0.14, -$s * 0.24)), $col, $w);
+        self::_draw_hex_badge($ctrl, $medallion, $s * 0.72, $col);
+        self::_draw_star($ctrl, $medallion, $s * 0.42, $col);
     }
 
     private static function _draw_home(Control $ctrl, Vector2 $c, float $s, Color $col): void

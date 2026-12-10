@@ -7,4 +7,5 @@ enum Screen: int
     case STAGES = 2;
     case DAILY_CALENDAR = 3;
     case GAME = 4;
+    case MEDALS = 5;
 }

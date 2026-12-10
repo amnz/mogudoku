@@ -6,6 +6,9 @@ class StatsManager extends RefCounted
     public const int TOTAL_STAGES = 30;
     public const int DAILY_RADIUS = 4; // Width 9 (61 cells, 9 moles)
 
+    /** @var GDArray<int> */
+    public const array FREE_RADII = [2, 3, 4, 5];
+
     /** @var GDDictionary<string, GDDictionary<string, mixed>> */
     public GDDictionary|array $data = [
         'settings' => [
@@ -92,6 +95,102 @@ class StatsManager extends RefCounted
         );
     }
 
+    /** @return GDDictionary<string, int> */
+    public function get_medal_progress(): GDDictionary
+    {
+        $daily = $this->get_daily_total_clears();
+        $stars = $this->get_stages_star_count();
+        /** @var GDDictionary<string, int> $progress */
+        $progress = dict([
+            'clears' => $this->get_stages_cleared_count() + $daily,
+            'no_mistake' => $stars,
+            'all_widths' => 0,
+            'daily' => $daily,
+            'stars' => $stars,
+            'moles' => $daily * (2 * self::DAILY_RADIUS + 1),
+        ]);
+
+        foreach (self::FREE_RADII as $radius) {
+            /** @var GDDictionary $record */
+            $record = $this->data['hex_sizes'][(string) $radius] ?? dict();
+            $clears = (int) ($record['clears'] ?? 0);
+            $progress[self::width_medal_key($radius)] = $clears;
+            $progress[self::streak_medal_key($radius)] = self::_get_hex_best_streak($record);
+            $progress[self::current_streak_key($radius)] = (int) ($record['no_mistake_streak'] ?? 0);
+            $progress['clears'] += $clears;
+            $progress['no_mistake'] += self::_get_hex_no_mistake_clears($record);
+            $progress['all_widths'] = $radius === self::FREE_RADII[0] ? $clears : mini($progress['all_widths'], $clears);
+            $progress['moles'] += $clears * (2 * $radius + 1);
+        }
+
+        foreach ($this->data['hex_stages']->keys() as $stage_key) {
+            $progress['moles'] += 2 * self::get_stage_radius((int) $stage_key) + 1;
+        }
+        foreach ($this->data['hex_daily']->values() as $record) {
+            if (self::_is_daily_no_mistake($record)) {
+                $progress['no_mistake'] += 1;
+            }
+        }
+        return $progress;
+    }
+
+    public static function width_medal_key(int $radius): string
+    {
+        return sprintf('width_%d', $radius);
+    }
+
+    public static function streak_medal_key(int $radius): string
+    {
+        return sprintf('streak_%d', $radius);
+    }
+
+    public static function current_streak_key(int $radius): string
+    {
+        return sprintf('current_streak_%d', $radius);
+    }
+
+    /** @return GDArray<int> */
+    public static function get_medal_targets(string $group, int $progress, int $upcoming = 1): GDArray
+    {
+        if ($group === 'stars') {
+            return collect([5, 10, 20, self::TOTAL_STAGES]);
+        }
+
+        /** @var GDArray<int> $targets */
+        $targets = collect();
+        if ($group === 'clears') {
+            $targets->append(1);
+            if ($progress < 1) {
+                $upcoming -= 1;
+                if ($upcoming === 0) {
+                    return $targets;
+                }
+            }
+        }
+
+        /** @var GDArray $factors */
+        $factors = $group === 'moles' ? collect([1, 5]) : collect([1, 2, 5]);
+        $scale = $group === 'moles' ? 100 : 10;
+        // The final scale keeps all target values within a signed 64-bit integer.
+        while ($scale <= 1_000_000_000_000_000_000) {
+            foreach ($factors as $factor) {
+                $target = $scale * (int) $factor;
+                $targets->append($target);
+                if ($target > $progress) {
+                    $upcoming -= 1;
+                    if ($upcoming === 0) {
+                        return $targets;
+                    }
+                }
+            }
+            if ($scale === 1_000_000_000_000_000_000) {
+                break;
+            }
+            $scale *= 10;
+        }
+        return $targets;
+    }
+
     // --- HEX FREE PLAY STATS ---
 
     /**
@@ -107,9 +206,32 @@ class StatsManager extends RefCounted
                 'recent_times' => [],
                 'no_mistake_streak' => 0,
                 'best_streak' => 0,
+                'no_mistake_clears' => 0,
             ]);
         }
         return $this->data['hex_sizes'][$key];
+    }
+
+    private static function _get_hex_best_streak(GDDictionary $record): int
+    {
+        return maxi((int) ($record['best_streak'] ?? 0), (int) ($record['no_mistake_streak'] ?? 0));
+    }
+
+    private static function _get_hex_no_mistake_clears(GDDictionary $record): int
+    {
+        // An older save guarantees at least one streak's worth of no-mistake clears.
+        return (int) ($record['no_mistake_clears'] ?? self::_get_hex_best_streak($record));
+    }
+
+    public function break_hex_streak(int $radius): void
+    {
+        $st = $this->get_hex_stats($radius);
+        if ((int) ($st['no_mistake_streak'] ?? 0) > 0) {
+            $st['no_mistake_clears'] = self::_get_hex_no_mistake_clears($st);
+            $st['best_streak'] = self::_get_hex_best_streak($st);
+            $st['no_mistake_streak'] = 0;
+            $this->save_data();
+        }
     }
 
     /**
@@ -136,7 +258,10 @@ class StatsManager extends RefCounted
         }
         $st['recent_times'] = $recent;
 
+        $st['no_mistake_clears'] = self::_get_hex_no_mistake_clears($st);
+        $st['best_streak'] = self::_get_hex_best_streak($st);
         if ($mistakes === 0) {
+            $st['no_mistake_clears'] += 1;
             $st['no_mistake_streak'] = (int) ($st['no_mistake_streak'] ?? 0) + 1;
             if ((int) $st['no_mistake_streak'] > (int) ($st['best_streak'] ?? 0)) {
                 $st['best_streak'] = $st['no_mistake_streak'];
@@ -377,6 +502,11 @@ class StatsManager extends RefCounted
         return $streak;
     }
 
+    private static function _is_daily_no_mistake(GDDictionary $record): bool
+    {
+        return (bool) ($record['no_mistake'] ?? ((int) ($record['mistakes'] ?? 1) === 0));
+    }
+
     /**
      * @return GDDictionary<string, mixed>
      */
@@ -390,7 +520,7 @@ class StatsManager extends RefCounted
             /** @var GDDictionary<string, mixed> $old */
             $old = $this->data['hex_daily'][$date_key];
             $prev_best = (float) ($old['time'] ?? -1.0);
-            $prev_no_mistake = (bool) ($old['no_mistake'] ?? ((int) ($old['mistakes'] ?? 1) === 0));
+            $prev_no_mistake = self::_is_daily_no_mistake($old);
         }
 
         $is_new_best = ($prev_best < 0.0) || ($elapsed < $prev_best);

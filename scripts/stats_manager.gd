@@ -4,6 +4,7 @@ extends RefCounted
 const SAVE_PATH: String = "user://mogudoku_stats.json"
 const TOTAL_STAGES: int = 30
 const DAILY_RADIUS: int = 4
+const FREE_RADII: Array[int] = [2, 3, 4, 5]
 
 var data: Dictionary = {
 	"settings": {
@@ -68,6 +69,73 @@ func has_any_hex_clear() -> bool:
 	return self.data["hex_sizes"].values().any(func(st: Dictionary) -> bool: return int(st.get("clears", 0)) > 0)
 
 
+func get_medal_progress() -> Dictionary[String, int]:
+	var daily: int = self.get_daily_total_clears()
+	var stars: int = self.get_stages_star_count()
+	var progress: Dictionary[String, int] = {
+		"clears": self.get_stages_cleared_count() + daily,
+		"no_mistake": stars,
+		"all_widths": 0,
+		"daily": daily,
+		"stars": stars,
+		"moles": daily * (2 * DAILY_RADIUS + 1)
+	}
+	for radius: int in FREE_RADII:
+		var record: Dictionary = self.data["hex_sizes"].get(str(radius), {})
+		var clears: int = int(record.get("clears", 0))
+		progress[width_medal_key(radius)] = clears
+		progress[streak_medal_key(radius)] = _get_hex_best_streak(record)
+		progress[current_streak_key(radius)] = int(record.get("no_mistake_streak", 0))
+		progress["clears"] += clears
+		progress["no_mistake"] += _get_hex_no_mistake_clears(record)
+		progress["all_widths"] = clears if radius == FREE_RADII[0] else mini(progress["all_widths"], clears)
+		progress["moles"] += clears * (2 * radius + 1)
+	for stage_key in self.data["hex_stages"].keys():
+		progress["moles"] += 2 * get_stage_radius(int(stage_key)) + 1
+	for record in self.data["hex_daily"].values():
+		if _is_daily_no_mistake(record):
+			progress["no_mistake"] += 1
+	return progress
+
+
+static func width_medal_key(radius: int) -> String:
+	return "width_%d" % [radius]
+
+
+static func streak_medal_key(radius: int) -> String:
+	return "streak_%d" % [radius]
+
+
+static func current_streak_key(radius: int) -> String:
+	return "current_streak_%d" % [radius]
+
+
+static func get_medal_targets(group: String, progress: int, upcoming: int = 1) -> Array[int]:
+	if group == "stars":
+		return [5, 10, 20, TOTAL_STAGES]
+	var targets: Array[int] = []
+	if group == "clears":
+		targets.append(1)
+		if progress < 1:
+			upcoming -= 1
+			if upcoming == 0:
+				return targets
+	var factors: Array = [1, 5] if group == "moles" else [1, 2, 5]
+	var scale: int = 100 if group == "moles" else 10
+	while scale <= 1000000000000000000:
+		for factor in factors:
+			var target: int = scale * int(factor)
+			targets.append(target)
+			if target > progress:
+				upcoming -= 1
+				if upcoming == 0:
+					return targets
+		if scale == 1000000000000000000:
+			break
+		scale *= 10
+	return targets
+
+
 func get_hex_stats(radius: int) -> Dictionary:
 	var key: String = str(radius)
 	if not self.data["hex_sizes"].has(key):
@@ -76,9 +144,27 @@ func get_hex_stats(radius: int) -> Dictionary:
 			"clears": 0,
 			"recent_times": [],
 			"no_mistake_streak": 0,
-			"best_streak": 0
+			"best_streak": 0,
+			"no_mistake_clears": 0
 		}
 	return self.data["hex_sizes"][key]
+
+
+static func _get_hex_best_streak(record: Dictionary) -> int:
+	return maxi(int(record.get("best_streak", 0)), int(record.get("no_mistake_streak", 0)))
+
+
+static func _get_hex_no_mistake_clears(record: Dictionary) -> int:
+	return int(record.get("no_mistake_clears", _get_hex_best_streak(record)))
+
+
+func break_hex_streak(radius: int) -> void:
+	var st: Dictionary = self.get_hex_stats(radius)
+	if int(st.get("no_mistake_streak", 0)) > 0:
+		st["no_mistake_clears"] = _get_hex_no_mistake_clears(st)
+		st["best_streak"] = _get_hex_best_streak(st)
+		st["no_mistake_streak"] = 0
+		self.save_data()
 
 
 func record_hex_clear(radius: int, elapsed: float, mistakes: int) -> Dictionary:
@@ -94,7 +180,10 @@ func record_hex_clear(radius: int, elapsed: float, mistakes: int) -> Dictionary:
 	while recent.size() > 10:
 		recent.pop_front()
 	st["recent_times"] = recent
+	st["no_mistake_clears"] = _get_hex_no_mistake_clears(st)
+	st["best_streak"] = _get_hex_best_streak(st)
 	if mistakes == 0:
+		st["no_mistake_clears"] += 1
 		st["no_mistake_streak"] = int(st.get("no_mistake_streak", 0)) + 1
 		if int(st["no_mistake_streak"]) > int(st.get("best_streak", 0)):
 			st["best_streak"] = st["no_mistake_streak"]
@@ -276,6 +365,10 @@ func get_daily_streak() -> int:
 	return streak
 
 
+static func _is_daily_no_mistake(record: Dictionary) -> bool:
+	return bool(record.get("no_mistake", int(record.get("mistakes", 1)) == 0))
+
+
 func record_daily_clear(date_key: String, elapsed: float, mistakes: int) -> Dictionary:
 	var prev_best: float = -1.0
 	var prev_no_mistake: bool = false
@@ -283,7 +376,7 @@ func record_daily_clear(date_key: String, elapsed: float, mistakes: int) -> Dict
 	if not was_first_clear:
 		var old: Dictionary = self.data["hex_daily"][date_key]
 		prev_best = float(old.get("time", -1.0))
-		prev_no_mistake = bool(old.get("no_mistake", int(old.get("mistakes", 1)) == 0))
+		prev_no_mistake = _is_daily_no_mistake(old)
 	var is_new_best: bool = prev_best < 0.0 or elapsed < prev_best
 	var diff: float = elapsed - prev_best if prev_best >= 0.0 else 0.0
 	var best_no_mistake: bool = prev_no_mistake or mistakes == 0
