@@ -37,6 +37,8 @@ static func draw_icon(ctrl: Control, icon_name: String, color: Color) -> void:
 		_draw_help(ctrl, c, s, color)
 	elif icon_name == "trophy":
 		_draw_trophy(ctrl, c, s, color)
+	elif icon_name == "medal":
+		_draw_medal(ctrl, c, s, color)
 	elif icon_name == "star":
 		_draw_star(ctrl, c, s, color)
 	elif icon_name == "home":
@@ -239,6 +241,15 @@ static func _draw_star(ctrl: Control, c: Vector2, s: float, col: Color) -> void:
 		var r: float = r_out if i % 2 == 0 else r_in
 		pts[i] = c + Vector2(cos(ang) * r, sin(ang) * r)
 	ctrl.draw_colored_polygon(pts, col)
+
+
+static func _draw_medal(ctrl: Control, c: Vector2, s: float, col: Color) -> void:
+	var w: float = maxf(1.6, s * 0.13)
+	var medallion: Vector2 = c + Vector2(0.0, s * 0.30)
+	_draw_round_line(ctrl, c + Vector2(-s * 0.43, -s * 0.78), c + Vector2(-s * 0.14, -s * 0.24), col, w)
+	_draw_round_line(ctrl, c + Vector2(s * 0.43, -s * 0.78), c + Vector2(s * 0.14, -s * 0.24), col, w)
+	_draw_hex_badge(ctrl, medallion, s * 0.72, col)
+	_draw_star(ctrl, medallion, s * 0.42, col)
 
 
 static func _draw_home(ctrl: Control, c: Vector2, s: float, col: Color) -> void:

@@ -7,6 +7,7 @@ enum Type {
 	STAGES = 2,
 	DAILY_CALENDAR = 3,
 	GAME = 4,
+	MEDALS = 5,
 }
 
 const SPLASH := Type.SPLASH
@@ -14,10 +15,11 @@ const TITLE := Type.TITLE
 const STAGES := Type.STAGES
 const DAILY_CALENDAR := Type.DAILY_CALENDAR
 const GAME := Type.GAME
+const MEDALS := Type.MEDALS
 
 
 static func cases() -> Array[Type]:
-	return [SPLASH, TITLE, STAGES, DAILY_CALENDAR, GAME]
+	return [SPLASH, TITLE, STAGES, DAILY_CALENDAR, GAME, MEDALS]
 
 
 static func from(value: int) -> Type:

@@ -42,9 +42,6 @@ class Main extends Control
     #[Init(new Color('#F0E6DA'))]
     public const ACCENT_SOFT = null;
 
-    /** @var GDArray<int> */
-    public const array AVAILABLE_HEX_RADII = [2, 3, 4, 5];
-
     /** @var GDArray<string> */
     public const array MOLE_QUOTES = [
         "3方向の直線に1匹ずつ\nモグラがかくれているよ！",
@@ -96,9 +93,12 @@ class Main extends Control
     public ?Control $title_view = null;
     public ?Control $stages_view = null;
     public ?Control $daily_calendar_view = null;
+    public ?Control $medals_view = null;
+    public ?MedalCollectionView $medal_collection = null;
     public ?Control $game_view = null;
     public ?ColorRect $loading_overlay = null;
     public ?Control $modal_layer = null;
+    public ?ColorRect $medal_award_popup = null;
 
     public ?Control $title_home_bg = null;
     public ?Control $title_mole_anchor = null;
@@ -142,6 +142,7 @@ class Main extends Control
     public ?Label $cal_detail_tag_lbl = null;
     public ?Label $cal_detail_left_lbl = null;
     public ?Label $cal_detail_right_lbl = null;
+    public ?Label $cal_detail_medal_lbl = null;
     public ?Button $cal_detail_home_btn = null;
     public ?Button $cal_detail_play_btn = null;
 
@@ -181,7 +182,7 @@ class Main extends Control
         $this->stats = new StatsManager();
         $this->stats->load_data();
         $this->current_hex_radius = (int) $this->stats->get_setting('last_hex_radius', 3);
-        if (!self::AVAILABLE_HEX_RADII->has($this->current_hex_radius)) {
+        if (!StatsManager::FREE_RADII->has($this->current_hex_radius)) {
             $this->current_hex_radius = 3;
         }
 
@@ -266,7 +267,9 @@ class Main extends Control
                 $this->timer_running = true;
             }
         } elseif ($what === self::NOTIFICATION_WM_GO_BACK_REQUEST) {
-            if ($this->modal_layer->get_child_count() > 0) {
+            if ($this->medal_award_popup !== null) {
+                $this->_close_medal_award_popup();
+            } elseif ($this->modal_layer->get_child_count() > 0) {
                 $this->_close_modals();
             } elseif ($this->current_screen === Screen::SPLASH) {
                 $this->_finish_splash();
@@ -278,7 +281,7 @@ class Main extends Control
                 } else {
                     $this->_go_to_title();
                 }
-            } elseif ($this->current_screen === Screen::STAGES || $this->current_screen === Screen::DAILY_CALENDAR) {
+            } elseif ($this->current_screen === Screen::STAGES || $this->current_screen === Screen::DAILY_CALENDAR || $this->current_screen === Screen::MEDALS) {
                 $this->_go_to_title();
             }
         }
@@ -360,6 +363,7 @@ class Main extends Control
         $this->_build_title_view();
         $this->_build_stages_view();
         $this->_build_daily_calendar_view();
+        $this->_build_medals_view();
         $this->_build_game_view();
 
         $this->loading_overlay = new ColorRect();
@@ -1013,7 +1017,7 @@ class Main extends Control
         $tabs = collect([
             dict(['id' => 'home', 'label' => 'ホーム', 'icon' => 'home']),
             dict(['id' => 'stages', 'label' => 'ステージ', 'icon' => 'stages_hex']),
-            dict(['id' => 'stats', 'label' => 'マイ記録', 'icon' => 'trophy']),
+            dict(['id' => 'medals', 'label' => 'メダル', 'icon' => 'medal']),
             dict(['id' => 'settings', 'label' => '設定', 'icon' => 'settings']),
         ]);
 
@@ -1022,19 +1026,31 @@ class Main extends Control
             $tab = $tab_var;
             $tid = (string) $tab['id'];
             $is_active = ($tid === $active_tab);
+            $is_medals = ($tid === 'medals');
             /** @var Color $col */
             $col = $is_active ? new Color('#3E9A84') : new Color('#9A867A');
+            if ($is_medals) {
+                $col = new Color('#875516');
+            }
 
             $btn = new Button();
             $btn->text = '';
+            $btn->accessibility_name = (string) $tab['label'];
             $btn->size_flags_horizontal = Control::SIZE_EXPAND_FILL;
             $btn->size_flags_vertical = Control::SIZE_EXPAND_FILL;
             $empty_sb = new StyleBoxEmpty();
             $active_bg = new StyleBoxFlat();
-            $active_bg->bg_color = new Color('#E8F5F1');
+            $active_bg->bg_color = $is_medals ? new Color('#F5DB9E') : new Color('#E8F5F1');
             $active_bg->set_corner_radius_all(16);
-            $btn->add_theme_stylebox_override('normal', $is_active ? $active_bg : $empty_sb);
-            $btn->add_theme_stylebox_override('hover', $is_active ? $active_bg : $empty_sb);
+            /** @var StyleBox $rest_bg */
+            $rest_bg = $empty_sb;
+            if ($is_active) {
+                $rest_bg = $active_bg;
+            } elseif ($is_medals) {
+                $rest_bg = $this->_make_pill_style(new Color('#FFF1D5'), 16, false);
+            }
+            $btn->add_theme_stylebox_override('normal', $rest_bg);
+            $btn->add_theme_stylebox_override('hover', $is_medals ? $active_bg : $rest_bg);
             $btn->add_theme_stylebox_override('pressed', $active_bg);
             $btn->add_theme_stylebox_override('focus', $empty_sb);
 
@@ -1073,8 +1089,10 @@ class Main extends Control
                     if ($this->current_screen !== Screen::STAGES) {
                         $this->_open_stages_screen();
                     }
-                } elseif ($captured_id === 'stats') {
-                    $this->_show_stats_modal();
+                } elseif ($captured_id === 'medals') {
+                    if ($this->current_screen !== Screen::MEDALS) {
+                        $this->_open_medals_screen();
+                    }
                 } elseif ($captured_id === 'settings') {
                     $this->_show_settings_modal();
                 }
@@ -1758,6 +1776,9 @@ class Main extends Control
         $this->_apply_extrabold($this->cal_detail_right_lbl);
         $det_mid->add_child($this->cal_detail_right_lbl);
 
+        $this->cal_detail_medal_lbl = $this->_make_medal_notice_label();
+        $det_vbox->add_child($this->cal_detail_medal_lbl);
+
         $det_btns = new HBoxContainer();
         $det_btns->add_theme_constant_override('separation', 10);
         $det_vbox->add_child($det_btns);
@@ -1941,6 +1962,9 @@ class Main extends Control
         $date_key = StatsManager::make_date_key($this->cal_view_year, $this->cal_view_month, $this->cal_selected_day);
         $rec = $this->stats->get_daily_record($date_key);
         $is_cleared = !$rec->is_empty();
+        $medal_notice = $this->cal_celebrate_mode ? (string) ($this->cal_celebrate_summary['medal_notice'] ?? '') : '';
+        $this->cal_detail_medal_lbl->text = $medal_notice;
+        $this->cal_detail_medal_lbl->visible = $medal_notice !== '';
 
         if ($this->cal_celebrate_mode) {
             $card_sb = $this->_make_pill_style(new Color('#FFFBF0'), 22, true, new Color('#FFD84D'), 3);
@@ -2465,6 +2489,7 @@ class Main extends Control
             [Screen::TITLE, $this->title_view],
             [Screen::STAGES, $this->stages_view],
             [Screen::DAILY_CALENDAR, $this->daily_calendar_view],
+            [Screen::MEDALS, $this->medals_view],
             [Screen::GAME, $this->game_view],
         ]);
         foreach ($views as $pair_var) {
@@ -2765,6 +2790,9 @@ class Main extends Control
     private function _on_mistake_occurred(): void
     {
         $this->mistakes_this_game += 1;
+        if ($this->current_mode === GameMode::FREE && $this->mistakes_this_game === 1) {
+            $this->stats->break_hex_streak($this->current_hex_radius);
+        }
         $this->_refresh_mistake_badge(true);
     }
 
@@ -2858,6 +2886,7 @@ class Main extends Control
     private function _on_puzzle_solved(): void
     {
         $this->timer_running = false;
+        $previous_medal_progress = $this->stats->get_medal_progress();
         /** @var GDDictionary<string, mixed> $summary */
         $summary = dict();
         if ($this->current_mode === GameMode::FREE) {
@@ -2867,12 +2896,20 @@ class Main extends Control
         } else {
             $summary = $this->stats->record_daily_clear($this->current_daily_key, $this->elapsed_time, $this->mistakes_this_game);
         }
+        $awards = self::_get_new_medals($previous_medal_progress, $this->stats->get_medal_progress());
+        $summary['medal_notice'] = self::_format_medal_notice($awards);
 
         await($this->get_tree()->create_timer(0.85)->timeout);
+        if ($this->current_screen !== Screen::GAME || $this->is_generating || !$this->hex_board_view->is_solved) {
+            return;
+        }
         if ($this->current_mode === GameMode::DAILY) {
             $this->_open_daily_calendar(true, $summary);
         } else {
             $this->_show_clear_modal($summary);
+        }
+        if (!$awards->is_empty()) {
+            $this->_show_medal_award_popup($awards);
         }
     }
 
@@ -2881,6 +2918,7 @@ class Main extends Control
     // =========================================================================
     private function _close_modals(): void
     {
+        $this->_close_medal_award_popup();
         foreach ($this->modal_layer->get_children() as $ch) {
             $ch->queue_free();
         }
@@ -2952,7 +2990,7 @@ class Main extends Control
     private function _show_hex_size_modal(bool $start_immediately): void
     {
         $vbox = $this->_create_modal_shell('草原サイズをえらぶ');
-        foreach (self::AVAILABLE_HEX_RADII as $rad_var) {
+        foreach (StatsManager::FREE_RADII as $rad_var) {
             $rad = (int) $rad_var;
             $st = $this->stats->get_hex_stats($rad);
             $best_str = StatsManager::format_time((float) ($st['best_time'] ?? -1.0));
@@ -3253,6 +3291,13 @@ class Main extends Control
         }
         $detail_panel->add_child($d_lbl);
 
+        $medal_notice = (string) ($summary['medal_notice'] ?? '');
+        if ($medal_notice !== '') {
+            $medal_lbl = $this->_make_medal_notice_label();
+            $medal_lbl->text = $medal_notice;
+            $vbox->add_child($medal_lbl);
+        }
+
         if ($this->current_mode === GameMode::FREE) {
             $next_btn = new Button();
             $next_btn->text = sprintf('もう一問あそぶ（%s）', self::_hex_short($this->current_hex_radius));
@@ -3328,7 +3373,7 @@ class Main extends Control
         $free_head->add_theme_color_override('font_color', self::TEXT_MUTED);
         $vbox->add_child($free_head);
 
-        foreach (self::AVAILABLE_HEX_RADII as $rad_var) {
+        foreach (StatsManager::FREE_RADII as $rad_var) {
             $rad = (int) $rad_var;
             $st = $this->stats->get_hex_stats($rad);
             $avg = $this->stats->get_hex_average_recent($rad);
@@ -3358,6 +3403,218 @@ class Main extends Control
             $this->_close_modals();
         });
         $vbox->add_child($close_btn);
+    }
+
+    /** @return GDDictionary<string, GDDictionary<string, string>> */
+    private static function _get_medal_groups(): GDDictionary
+    {
+        /** @var GDDictionary<string, GDDictionary<string, string>> $groups */
+        $groups = dict();
+        foreach (StatsManager::FREE_RADII as $radius) {
+            $groups[StatsManager::streak_medal_key($radius)] = dict([
+                'title' => sprintf('%sの連続ノーミス', self::_hex_short($radius)),
+                'description' => '同じ幅のフリープレイでの連続記録',
+                'unit' => '回',
+                'art' => 'streak',
+                'current_key' => StatsManager::current_streak_key($radius),
+            ]);
+        }
+        $groups->merge(dict([
+            'no_mistake' => dict(['title' => '累計ノーミス', 'description' => 'ステージとデイリーは各問題のノーミスを1回ずつ集計', 'unit' => '回']),
+            'clears' => dict(['title' => '累計クリア', 'description' => 'ステージとデイリーは各問題の初クリアを集計', 'unit' => '回']),
+            'all_widths' => dict(['title' => '全難易度の制覇', 'description' => 'フリープレイの各幅をそれぞれ同じ回数クリア', 'unit' => '回']),
+            'daily' => dict(['title' => 'デイリー', 'description' => 'クリアした日付の数', 'unit' => '日']),
+            'stars' => dict(['title' => 'ステージの星', 'description' => 'ノーミスでクリアしたステージの数', 'unit' => '問']),
+            'moles' => dict(['title' => '見つけたモグラ', 'description' => 'クリアした盤面の合計。ステージとデイリーは初クリアのみ', 'unit' => '匹']),
+        ]));
+        foreach (StatsManager::FREE_RADII as $radius) {
+            $groups[StatsManager::width_medal_key($radius)] = dict([
+                'title' => sprintf('%sのクリア', self::_hex_short($radius)),
+                'description' => 'フリープレイでの累計クリア',
+                'unit' => '回',
+            ]);
+        }
+        return $groups;
+    }
+
+    /** @return GDArray<GDDictionary> */
+    private static function _get_new_medals(GDDictionary $before, GDDictionary $after): GDArray
+    {
+        /** @var GDArray<GDDictionary> $earned */
+        $earned = collect();
+        foreach (self::_get_medal_groups() as $key => $group) {
+            $previous = (int) $before[$key];
+            $progress = (int) $after[$key];
+            if ($progress <= $previous) {
+                continue;
+            }
+            foreach (StatsManager::get_medal_targets($key, $progress) as $target) {
+                if ($previous < $target && $target <= $progress) {
+                    $earned->append(dict([
+                        'title' => (string) $group['title'],
+                        'goal' => sprintf('%d%s', $target, (string) $group['unit']),
+                        'art' => (string) ($group['art'] ?? $key),
+                    ]));
+                }
+            }
+        }
+        return $earned;
+    }
+
+    private static function _format_medal_notice(GDArray $awards): string
+    {
+        if ($awards->is_empty()) {
+            return '';
+        }
+        $names = $awards->map(fn(GDDictionary $award): string => sprintf('%s %s', (string) $award['title'], (string) $award['goal']));
+        return sprintf("メダル獲得！ %d枚\n%s", $awards->size(), str('・')->join($names));
+    }
+
+    private function _make_medal_notice_label(): Label
+    {
+        $label = new Label();
+        $label->horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER;
+        $label->autowrap_mode = TextServer::AUTOWRAP_WORD_SMART;
+        $label->add_theme_font_size_override('font_size', 15);
+        $label->add_theme_color_override('font_color', new Color('#8F5419'));
+        $this->_apply_extrabold($label);
+        return $label;
+    }
+
+    private function _show_medal_award_popup(GDArray $awards): void
+    {
+        $overlay = new ColorRect();
+        $overlay->color = new Color(0.20, 0.14, 0.08, 0.56);
+        $overlay->set_anchors_preset(Control::PRESET_FULL_RECT);
+        $overlay->mouse_filter = Control::MOUSE_FILTER_STOP;
+        $this->add_child($overlay);
+        $this->medal_award_popup = $overlay;
+
+        $center = new CenterContainer();
+        $center->set_anchors_preset(Control::PRESET_FULL_RECT);
+        $center->mouse_filter = Control::MOUSE_FILTER_IGNORE;
+        $overlay->add_child($center);
+
+        $panel = new PanelContainer();
+        $panel->custom_minimum_size = new Vector2(280, 0);
+        $style = $this->_make_pill_style(new Color('#FFF4D7'), 26, true, new Color('#EABF6D'), 3);
+        $style->content_margin_left = 18;
+        $style->content_margin_right = 18;
+        $style->content_margin_top = 18;
+        $style->content_margin_bottom = 16;
+        $panel->add_theme_stylebox_override('panel', $style);
+        $center->add_child($panel);
+
+        $content = new VBoxContainer();
+        $content->add_theme_constant_override('separation', 12);
+        $panel->add_child($content);
+
+        $title = $this->_make_medal_notice_label();
+        $title->text = $awards->size() === 1 ? 'メダル獲得！' : sprintf('メダル獲得！ %d枚', $awards->size());
+        $title->add_theme_font_size_override('font_size', 27);
+        $content->add_child($title);
+
+        $grid = new GridContainer();
+        $grid->columns = mini(3, $awards->size());
+        $grid->add_theme_constant_override('h_separation', 8);
+        $grid->add_theme_constant_override('v_separation', 12);
+        $grid->size_flags_horizontal = Control::SIZE_SHRINK_CENTER;
+        $content->add_child($grid);
+
+        $art_size = $awards->size() === 1 ? 158.0 : 108.0;
+        for ($i = 0; $i < $awards->size(); $i++) {
+            $this->_add_popping_badge($grid, $awards[$i], $art_size, (float) $i * 0.12);
+        }
+
+        $continue_btn = new Button();
+        $continue_btn->text = 'つづける';
+        $continue_btn->custom_minimum_size = new Vector2(0, 46);
+        $this->_style_button($continue_btn, self::ACCENT_TEAL, Color::WHITE, 16);
+        $continue_btn->pressed->connect(function (): void {
+            $this->sfx->play('ui_click');
+            $this->_close_medal_award_popup();
+        });
+        $content->add_child($continue_btn);
+        $continue_btn->grab_focus();
+        $this->sfx->play('mole_pop', 0.04);
+    }
+
+    private function _add_popping_badge(GridContainer $grid, GDDictionary $award, float $art_size, float $delay): void
+    {
+        $item = new VBoxContainer();
+        $item->custom_minimum_size = new Vector2(maxf($art_size, 124.0), 0);
+        $item->add_theme_constant_override('separation', 1);
+        $grid->add_child($item);
+
+        $spot = new Control();
+        $spot->custom_minimum_size = new Vector2(0, $art_size + 12.0);
+        $item->add_child($spot);
+        $spot->draw->connect(function () use ($spot, $art_size): void {
+            $spot->draw_circle($spot->size->mul(0.5), $art_size * 0.44, new Color('#FBE2A5'), true, -1.0, true);
+        });
+
+        $art = $this->medal_collection->make_badge_art((string) $award['art']);
+        $spot->add_child($art);
+        $half = $art_size * 0.5;
+        $art->set_anchors_preset(Control::PRESET_CENTER);
+        $art->offset_left = -$half;
+        $art->offset_right = $half;
+        $art->offset_top = -$half;
+        $art->offset_bottom = $half;
+        $art->pivot_offset = new Vector2($half, $half);
+        $art->scale = new Vector2(0.2, 0.2);
+        $art->rotation_degrees = -14.0;
+
+        $goal = $this->_make_medal_notice_label();
+        $goal->text = (string) $award['goal'];
+        $goal->add_theme_font_size_override('font_size', 19);
+        $item->add_child($goal);
+
+        $name_lbl = $this->_make_medal_notice_label();
+        $name_lbl->text = (string) $award['title'];
+        $name_lbl->add_theme_font_size_override('font_size', 13);
+        $name_lbl->add_theme_color_override('font_color', self::TEXT_DARK);
+        $item->add_child($name_lbl);
+
+        $item->modulate->a = 0.0;
+        $tween = $item->create_tween()->set_parallel(true);
+        $tween->tween_property($item, 'modulate:a', 1.0, 0.14)->set_delay($delay);
+        $tween->tween_property($art, 'scale', Vector2::ONE, 0.46)->set_delay($delay)->set_trans(Tween::TRANS_BACK)->set_ease(Tween::EASE_OUT);
+        $tween->tween_property($art, 'rotation_degrees', 0.0, 0.42)->set_delay($delay)->set_trans(Tween::TRANS_BACK)->set_ease(Tween::EASE_OUT);
+    }
+
+    private function _close_medal_award_popup(): void
+    {
+        if ($this->medal_award_popup !== null) {
+            $this->medal_award_popup->hide();
+            $this->medal_award_popup->queue_free();
+            $this->medal_award_popup = null;
+        }
+    }
+
+    private function _build_medals_view(): void
+    {
+        $this->medals_view = new Control();
+        $this->medals_view->set_anchors_preset(Control::PRESET_FULL_RECT);
+        $this->medals_view->visible = false;
+        $this->add_child($this->medals_view);
+
+        $this->medal_collection = new MedalCollectionView();
+        $this->medal_collection->heading_font = $this->font_extrabold;
+        $this->medal_collection->set_anchors_preset(Control::PRESET_FULL_RECT);
+        $this->medal_collection->offset_bottom = -82;
+        $this->medal_collection->records_requested->connect(function (): void {
+            $this->sfx->play('ui_click');
+            $this->_show_stats_modal();
+        });
+        $this->medals_view->add_child($this->medal_collection);
+        $this->medals_view->add_child($this->_build_bottom_nav_bar('medals'));
+    }
+
+    private function _open_medals_screen(): void
+    {
+        $this->medal_collection->refresh(self::_get_medal_groups(), $this->stats->get_medal_progress());
+        $this->_switch_screen(Screen::MEDALS, true);
     }
 
     private function _show_settings_modal(): void

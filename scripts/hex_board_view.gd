@@ -414,13 +414,13 @@ func _process(delta: float) -> void:
 			p["life"] = float(p["life"]) - delta
 			if float(p["life"]) <= 0.0:
 				self.particles.remove_at(i)
-				continue
-			var vel_v: Vector2 = p["vel"]
-			vel_v.y += float(p["gravity"]) * delta
-			p["vel"] = vel_v
-			var p_pos: Vector2 = p["pos"]
-			p["pos"] = p_pos + vel_v * delta
-			p["rot"] = float(p["rot"]) + float(p["rot_speed"]) * delta
+			else:
+				var vel_v: Vector2 = p["vel"]
+				vel_v.y += float(p["gravity"]) * delta
+				p["vel"] = vel_v
+				var p_pos: Vector2 = p["pos"]
+				p["pos"] = p_pos + vel_v * delta
+				p["rot"] = float(p["rot"]) + float(p["rot_speed"]) * delta
 			i -= 1
 	if not self.ripples.is_empty():
 		need_dynamic = true

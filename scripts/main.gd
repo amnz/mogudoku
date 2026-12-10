@@ -11,7 +11,6 @@ const ACCENT_GREEN: Color = Color("#62B078")
 const ACCENT_ORANGE: Color = Color("#E5935A")
 const ACCENT_RED: Color = Color("#E55353")
 const ACCENT_SOFT: Color = Color("#F0E6DA")
-const AVAILABLE_HEX_RADII: Array[int] = [2, 3, 4, 5]
 const MOLE_QUOTES: Array[String] = ["3方向の直線に1匹ずつ\nモグラがかくれているよ！", "盤面の上のガイドボタンを\n押すと列が見やすいよ！", "草をなぞると一気に\nふみつぶせて気持ちいいよ！", "ここだ！ってマスを長押しで\nぼくを引っこ抜いてね！", "ハニカム草原はぽかぽかで\nおひるね日和だなぁ〜"]
 
 var stats: StatsManager = null
@@ -51,9 +50,12 @@ var splash_hint_lbl: Label = null
 var title_view: Control = null
 var stages_view: Control = null
 var daily_calendar_view: Control = null
+var medals_view: Control = null
+var medal_collection: MedalCollectionView = null
 var game_view: Control = null
 var loading_overlay: ColorRect = null
 var modal_layer: Control = null
+var medal_award_popup: ColorRect = null
 var title_home_bg: Control = null
 var title_mole_anchor: Control = null
 var title_bubble_anchor: VBoxContainer = null
@@ -90,6 +92,7 @@ var cal_detail_tag_panel: PanelContainer = null
 var cal_detail_tag_lbl: Label = null
 var cal_detail_left_lbl: Label = null
 var cal_detail_right_lbl: Label = null
+var cal_detail_medal_lbl: Label = null
 var cal_detail_home_btn: Button = null
 var cal_detail_play_btn: Button = null
 var hex_board_view: HexBoardView = null
@@ -124,7 +127,7 @@ func _ready() -> void:
 	self.stats = StatsManager.new()
 	self.stats.load_data()
 	self.current_hex_radius = int(self.stats.get_setting("last_hex_radius", 3))
-	if not AVAILABLE_HEX_RADII.has(self.current_hex_radius):
+	if not StatsManager.FREE_RADII.has(self.current_hex_radius):
 		self.current_hex_radius = 3
 	self.sfx = SoundManager.new()
 	self.sfx.enabled = bool(self.stats.get_setting("sfx", true))
@@ -183,7 +186,9 @@ func _notification(what: int) -> void:
 		if self.current_screen == Screen.GAME and self.hex_board_view != null and not self.hex_board_view.is_solved and not self.is_generating and self.modal_layer.get_child_count() == 0:
 			self.timer_running = true
 	elif what == NOTIFICATION_WM_GO_BACK_REQUEST:
-		if self.modal_layer.get_child_count() > 0:
+		if self.medal_award_popup != null:
+			self._close_medal_award_popup()
+		elif self.modal_layer.get_child_count() > 0:
 			self._close_modals()
 		elif self.current_screen == Screen.SPLASH:
 			self._finish_splash()
@@ -194,7 +199,7 @@ func _notification(what: int) -> void:
 				self._open_daily_calendar(false)
 			else:
 				self._go_to_title()
-		elif self.current_screen == Screen.STAGES or self.current_screen == Screen.DAILY_CALENDAR:
+		elif self.current_screen == Screen.STAGES or self.current_screen == Screen.DAILY_CALENDAR or self.current_screen == Screen.MEDALS:
 			self._go_to_title()
 
 
@@ -255,6 +260,7 @@ func _build_root_ui() -> void:
 	self._build_title_view()
 	self._build_stages_view()
 	self._build_daily_calendar_view()
+	self._build_medals_view()
 	self._build_game_view()
 	self.loading_overlay = ColorRect.new()
 	self.loading_overlay.color = Color(0.98, 0.96, 0.93, 0.86)
@@ -742,9 +748,9 @@ func _build_bottom_nav_bar(active_tab: String) -> Control:
 		"label": "ステージ",
 		"icon": "stages_hex"
 	}, {
-		"id": "stats",
-		"label": "マイ記録",
-		"icon": "trophy"
+		"id": "medals",
+		"label": "メダル",
+		"icon": "medal"
 	}, {
 		"id": "settings",
 		"label": "設定",
@@ -754,17 +760,26 @@ func _build_bottom_nav_bar(active_tab: String) -> Control:
 		var tab: Dictionary = tab_var
 		var tid: String = str(tab["id"])
 		var is_active: bool = tid == active_tab
+		var is_medals: bool = tid == "medals"
 		var col: Color = Color("#3E9A84") if is_active else Color("#9A867A")
+		if is_medals:
+			col = Color("#875516")
 		var btn: Button = Button.new()
 		btn.text = ""
+		btn.accessibility_name = str(tab["label"])
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		btn.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		var empty_sb: StyleBoxEmpty = StyleBoxEmpty.new()
 		var active_bg: StyleBoxFlat = StyleBoxFlat.new()
-		active_bg.bg_color = Color("#E8F5F1")
+		active_bg.bg_color = Color("#F5DB9E") if is_medals else Color("#E8F5F1")
 		active_bg.set_corner_radius_all(16)
-		btn.add_theme_stylebox_override("normal", active_bg if is_active else empty_sb)
-		btn.add_theme_stylebox_override("hover", active_bg if is_active else empty_sb)
+		var rest_bg: StyleBox = empty_sb
+		if is_active:
+			rest_bg = active_bg
+		elif is_medals:
+			rest_bg = self._make_pill_style(Color("#FFF1D5"), 16, false)
+		btn.add_theme_stylebox_override("normal", rest_bg)
+		btn.add_theme_stylebox_override("hover", active_bg if is_medals else rest_bg)
 		btn.add_theme_stylebox_override("pressed", active_bg)
 		btn.add_theme_stylebox_override("focus", empty_sb)
 		var center: CenterContainer = CenterContainer.new()
@@ -796,8 +811,9 @@ func _build_bottom_nav_bar(active_tab: String) -> Control:
 			elif captured_id == "stages":
 				if self.current_screen != Screen.STAGES:
 					self._open_stages_screen()
-			elif captured_id == "stats":
-				self._show_stats_modal()
+			elif captured_id == "medals":
+				if self.current_screen != Screen.MEDALS:
+					self._open_medals_screen()
 			elif captured_id == "settings":
 				self._show_settings_modal())
 		row.add_child(btn)
@@ -1311,6 +1327,8 @@ func _build_daily_calendar_view() -> void:
 	self.cal_detail_right_lbl.add_theme_color_override("font_color", Color("#2E8B70"))
 	self._apply_extrabold(self.cal_detail_right_lbl)
 	det_mid.add_child(self.cal_detail_right_lbl)
+	self.cal_detail_medal_lbl = self._make_medal_notice_label()
+	det_vbox.add_child(self.cal_detail_medal_lbl)
 	var det_btns: HBoxContainer = HBoxContainer.new()
 	det_btns.add_theme_constant_override("separation", 10)
 	det_vbox.add_child(det_btns)
@@ -1447,6 +1465,9 @@ func _refresh_daily_calendar_detail() -> void:
 	var date_key: String = StatsManager.make_date_key(self.cal_view_year, self.cal_view_month, self.cal_selected_day)
 	var rec: Dictionary = self.stats.get_daily_record(date_key)
 	var is_cleared: bool = not rec.is_empty()
+	var medal_notice: String = str(self.cal_celebrate_summary.get("medal_notice", "")) if self.cal_celebrate_mode else ""
+	self.cal_detail_medal_lbl.text = medal_notice
+	self.cal_detail_medal_lbl.visible = medal_notice != ""
 	if self.cal_celebrate_mode:
 		var card_sb: StyleBoxFlat = self._make_pill_style(Color("#FFFBF0"), 22, true, Color("#FFD84D"), 3)
 		card_sb.content_margin_left = 16
@@ -1843,7 +1864,7 @@ func _switch_screen(target: Screen.Type, animate: bool = true) -> void:
 	self.current_screen = target
 	if target != Screen.GAME:
 		self.timer_running = false
-	var views: Array = [[Screen.SPLASH, self.splash_view], [Screen.TITLE, self.title_view], [Screen.STAGES, self.stages_view], [Screen.DAILY_CALENDAR, self.daily_calendar_view], [Screen.GAME, self.game_view]]
+	var views: Array = [[Screen.SPLASH, self.splash_view], [Screen.TITLE, self.title_view], [Screen.STAGES, self.stages_view], [Screen.DAILY_CALENDAR, self.daily_calendar_view], [Screen.MEDALS, self.medals_view], [Screen.GAME, self.game_view]]
 	for pair_var in views:
 		var pair: Array = pair_var
 		var k: Screen.Type = pair[0]
@@ -2080,6 +2101,8 @@ func _on_board_state_changed(region_status: Array) -> void:
 
 func _on_mistake_occurred() -> void:
 	self.mistakes_this_game += 1
+	if self.current_mode == GameMode.FREE and self.mistakes_this_game == 1:
+		self.stats.break_hex_streak(self.current_hex_radius)
 	self._refresh_mistake_badge(true)
 
 
@@ -2152,6 +2175,7 @@ func _refresh_auto_x_button() -> void:
 
 func _on_puzzle_solved() -> void:
 	self.timer_running = false
+	var previous_medal_progress: Dictionary[String, int] = self.stats.get_medal_progress()
 	var summary: Dictionary = {}
 	if self.current_mode == GameMode.FREE:
 		summary = self.stats.record_hex_clear(self.current_hex_radius, self.elapsed_time, self.mistakes_this_game)
@@ -2159,14 +2183,21 @@ func _on_puzzle_solved() -> void:
 		summary = self.stats.record_stage_clear(self.current_stage_id, self.elapsed_time, self.mistakes_this_game)
 	else:
 		summary = self.stats.record_daily_clear(self.current_daily_key, self.elapsed_time, self.mistakes_this_game)
+	var awards: Array[Dictionary] = _get_new_medals(previous_medal_progress, self.stats.get_medal_progress())
+	summary["medal_notice"] = _format_medal_notice(awards)
 	await self.get_tree().create_timer(0.85).timeout
+	if self.current_screen != Screen.GAME or self.is_generating or not self.hex_board_view.is_solved:
+		return
 	if self.current_mode == GameMode.DAILY:
 		self._open_daily_calendar(true, summary)
 	else:
 		self._show_clear_modal(summary)
+	if not awards.is_empty():
+		self._show_medal_award_popup(awards)
 
 
 func _close_modals() -> void:
+	self._close_medal_award_popup()
 	for ch in self.modal_layer.get_children():
 		ch.queue_free()
 	self.modal_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -2222,7 +2253,7 @@ func _create_modal_shell(title_text: String, close_on_backdrop: bool = true) -> 
 
 func _show_hex_size_modal(start_immediately: bool) -> void:
 	var vbox: VBoxContainer = self._create_modal_shell("草原サイズをえらぶ")
-	for rad_var: int in AVAILABLE_HEX_RADII:
+	for rad_var: int in StatsManager.FREE_RADII:
 		var rad: int = int(rad_var)
 		var st: Dictionary = self.stats.get_hex_stats(rad)
 		var best_str: String = StatsManager.format_time(float(st.get("best_time", -1.0)))
@@ -2432,6 +2463,11 @@ func _show_clear_modal(summary: Dictionary) -> void:
 	else:
 		d_lbl.text = "ミス回数: %d回   ｜   連続クリア: %d日\nデイリー累計: %d日クリア" % [self.mistakes_this_game, int(summary.get("daily_streak", 1)), int(summary.get("total_daily", 0))]
 	detail_panel.add_child(d_lbl)
+	var medal_notice: String = str(summary.get("medal_notice", ""))
+	if medal_notice != "":
+		var medal_lbl: Label = self._make_medal_notice_label()
+		medal_lbl.text = medal_notice
+		vbox.add_child(medal_lbl)
 	if self.current_mode == GameMode.FREE:
 		var next_btn: Button = Button.new()
 		next_btn.text = "もう一問あそぶ（%s）" % [_hex_short(self.current_hex_radius)]
@@ -2487,7 +2523,7 @@ func _show_stats_modal() -> void:
 	free_head.add_theme_font_size_override("font_size", 13)
 	free_head.add_theme_color_override("font_color", TEXT_MUTED)
 	vbox.add_child(free_head)
-	for rad_var: int in AVAILABLE_HEX_RADII:
+	for rad_var: int in StatsManager.FREE_RADII:
 		var rad: int = int(rad_var)
 		var st: Dictionary = self.stats.get_hex_stats(rad)
 		var avg: float = self.stats.get_hex_average_recent(rad)
@@ -2507,6 +2543,206 @@ func _show_stats_modal() -> void:
 		self.sfx.play("ui_click")
 		self._close_modals())
 	vbox.add_child(close_btn)
+
+
+static func _get_medal_groups() -> Dictionary:
+	var groups: Dictionary = {}
+	for radius: int in StatsManager.FREE_RADII:
+		groups[StatsManager.streak_medal_key(radius)] = {
+			"title": "%sの連続ノーミス" % [_hex_short(radius)],
+			"description": "同じ幅のフリープレイでの連続記録",
+			"unit": "回",
+			"art": "streak",
+			"current_key": StatsManager.current_streak_key(radius)
+		}
+	groups.merge({
+		"no_mistake": {
+		"title": "累計ノーミス",
+		"description": "ステージとデイリーは各問題のノーミスを1回ずつ集計",
+		"unit": "回"
+	},
+		"clears": {
+		"title": "累計クリア",
+		"description": "ステージとデイリーは各問題の初クリアを集計",
+		"unit": "回"
+	},
+		"all_widths": {
+		"title": "全難易度の制覇",
+		"description": "フリープレイの各幅をそれぞれ同じ回数クリア",
+		"unit": "回"
+	},
+		"daily": {
+		"title": "デイリー",
+		"description": "クリアした日付の数",
+		"unit": "日"
+	},
+		"stars": {
+		"title": "ステージの星",
+		"description": "ノーミスでクリアしたステージの数",
+		"unit": "問"
+	},
+		"moles": {
+		"title": "見つけたモグラ",
+		"description": "クリアした盤面の合計。ステージとデイリーは初クリアのみ",
+		"unit": "匹"
+	}
+	})
+	for radius: int in StatsManager.FREE_RADII:
+		groups[StatsManager.width_medal_key(radius)] = {
+			"title": "%sのクリア" % [_hex_short(radius)],
+			"description": "フリープレイでの累計クリア",
+			"unit": "回"
+		}
+	return groups
+
+
+static func _get_new_medals(before: Dictionary, after: Dictionary) -> Array[Dictionary]:
+	var earned: Array[Dictionary] = []
+	var __iter = _get_medal_groups()
+	for key in __iter:
+		var group = __iter[key]
+		var previous: int = int(before[key])
+		var progress: int = int(after[key])
+		if progress <= previous:
+			continue
+		for target: int in StatsManager.get_medal_targets(key, progress):
+			if previous < target and target <= progress:
+				earned.append({
+					"title": str(group["title"]),
+					"goal": "%d%s" % [target, str(group["unit"])],
+					"art": str(group.get("art", key))
+				})
+	return earned
+
+
+static func _format_medal_notice(awards: Array) -> String:
+	if awards.is_empty():
+		return ""
+	var names: Array = awards.map(func(award: Dictionary) -> String: return "%s %s" % [str(award["title"]), str(award["goal"])])
+	return "メダル獲得！ %d枚\n%s" % [awards.size(), "・".join(names)]
+
+
+func _make_medal_notice_label() -> Label:
+	var label: Label = Label.new()
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.add_theme_font_size_override("font_size", 15)
+	label.add_theme_color_override("font_color", Color("#8F5419"))
+	self._apply_extrabold(label)
+	return label
+
+
+func _show_medal_award_popup(awards: Array) -> void:
+	var overlay: ColorRect = ColorRect.new()
+	overlay.color = Color(0.20, 0.14, 0.08, 0.56)
+	overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	self.add_child(overlay)
+	self.medal_award_popup = overlay
+	var center: CenterContainer = CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	overlay.add_child(center)
+	var panel: PanelContainer = PanelContainer.new()
+	panel.custom_minimum_size = Vector2(280, 0)
+	var style: StyleBoxFlat = self._make_pill_style(Color("#FFF4D7"), 26, true, Color("#EABF6D"), 3)
+	style.content_margin_left = 18
+	style.content_margin_right = 18
+	style.content_margin_top = 18
+	style.content_margin_bottom = 16
+	panel.add_theme_stylebox_override("panel", style)
+	center.add_child(panel)
+	var content: VBoxContainer = VBoxContainer.new()
+	content.add_theme_constant_override("separation", 12)
+	panel.add_child(content)
+	var title: Label = self._make_medal_notice_label()
+	title.text = "メダル獲得！" if awards.size() == 1 else "メダル獲得！ %d枚" % [awards.size()]
+	title.add_theme_font_size_override("font_size", 27)
+	content.add_child(title)
+	var grid: GridContainer = GridContainer.new()
+	grid.columns = mini(3, awards.size())
+	grid.add_theme_constant_override("h_separation", 8)
+	grid.add_theme_constant_override("v_separation", 12)
+	grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	content.add_child(grid)
+	var art_size: float = 158.0 if awards.size() == 1 else 108.0
+	for i in range(0, awards.size()):
+		self._add_popping_badge(grid, awards[i], art_size, float(i) * 0.12)
+	var continue_btn: Button = Button.new()
+	continue_btn.text = "つづける"
+	continue_btn.custom_minimum_size = Vector2(0, 46)
+	self._style_button(continue_btn, ACCENT_TEAL, Color.WHITE, 16)
+	continue_btn.pressed.connect(func() -> void:
+		self.sfx.play("ui_click")
+		self._close_medal_award_popup())
+	content.add_child(continue_btn)
+	continue_btn.grab_focus()
+	self.sfx.play("mole_pop", 0.04)
+
+
+func _add_popping_badge(grid: GridContainer, award: Dictionary, art_size: float, delay: float) -> void:
+	var item: VBoxContainer = VBoxContainer.new()
+	item.custom_minimum_size = Vector2(maxf(art_size, 124.0), 0)
+	item.add_theme_constant_override("separation", 1)
+	grid.add_child(item)
+	var spot: Control = Control.new()
+	spot.custom_minimum_size = Vector2(0, art_size + 12.0)
+	item.add_child(spot)
+	spot.draw.connect(func() -> void:
+		spot.draw_circle(spot.size * 0.5, art_size * 0.44, Color("#FBE2A5"), true, -1.0, true))
+	var art: TextureRect = self.medal_collection.make_badge_art(str(award["art"]))
+	spot.add_child(art)
+	var half: float = art_size * 0.5
+	art.set_anchors_preset(Control.PRESET_CENTER)
+	art.offset_left = -half
+	art.offset_right = half
+	art.offset_top = -half
+	art.offset_bottom = half
+	art.pivot_offset = Vector2(half, half)
+	art.scale = Vector2(0.2, 0.2)
+	art.rotation_degrees = -14.0
+	var goal: Label = self._make_medal_notice_label()
+	goal.text = str(award["goal"])
+	goal.add_theme_font_size_override("font_size", 19)
+	item.add_child(goal)
+	var name_lbl: Label = self._make_medal_notice_label()
+	name_lbl.text = str(award["title"])
+	name_lbl.add_theme_font_size_override("font_size", 13)
+	name_lbl.add_theme_color_override("font_color", TEXT_DARK)
+	item.add_child(name_lbl)
+	item.modulate.a = 0.0
+	var tween: Tween = item.create_tween().set_parallel(true)
+	tween.tween_property(item, "modulate:a", 1.0, 0.14).set_delay(delay)
+	tween.tween_property(art, "scale", Vector2.ONE, 0.46).set_delay(delay).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tween.tween_property(art, "rotation_degrees", 0.0, 0.42).set_delay(delay).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+
+func _close_medal_award_popup() -> void:
+	if self.medal_award_popup != null:
+		self.medal_award_popup.hide()
+		self.medal_award_popup.queue_free()
+		self.medal_award_popup = null
+
+
+func _build_medals_view() -> void:
+	self.medals_view = Control.new()
+	self.medals_view.set_anchors_preset(Control.PRESET_FULL_RECT)
+	self.medals_view.visible = false
+	self.add_child(self.medals_view)
+	self.medal_collection = MedalCollectionView.new()
+	self.medal_collection.heading_font = self.font_extrabold
+	self.medal_collection.set_anchors_preset(Control.PRESET_FULL_RECT)
+	self.medal_collection.offset_bottom = -82
+	self.medal_collection.records_requested.connect(func() -> void:
+		self.sfx.play("ui_click")
+		self._show_stats_modal())
+	self.medals_view.add_child(self.medal_collection)
+	self.medals_view.add_child(self._build_bottom_nav_bar("medals"))
+
+
+func _open_medals_screen() -> void:
+	self.medal_collection.refresh(_get_medal_groups(), self.stats.get_medal_progress())
+	self._switch_screen(Screen.MEDALS, true)
 
 
 func _show_settings_modal() -> void:
