@@ -14,8 +14,8 @@ class HexBoardView extends Control
     #[Signal]
     public Signal $puzzle_solved;
 
-    #[Signal('axis_idx: int')]
-    public Signal $guide_axis_changed;
+    #[Signal('rotation_step: int')]
+    public Signal $board_rotation_changed;
 
     #[Signal('enabled: bool')]
     public Signal $memo_mode_changed;
@@ -72,20 +72,15 @@ class HexBoardView extends Control
     public const ERROR_COLOR = null;
 
     /** @var Color */
-    #[Init(new Color('#FFFFFF'))]
-    public const GUIDE_BTN_BG = null;
-
-    /** @var Color */
-    #[Init(new Color('#5A9E8F'))]
-    public const GUIDE_BTN_ACTIVE = null;
-
-    /** @var Color */
     #[Init(new Color('#4A352B'))]
     public const GUIDE_ICON_DARK = null;
     public const float LONG_PRESS_DURATION = 0.26;
     public const float LONG_PRESS_VISUAL_START = 0.06;
     public const float DRAG_THRESHOLD = 12.0;
     public const float MEMO_AFTERIMAGE_DURATION = 0.42;
+    public const float ROTATE_DURATION_60 = 0.26;
+    public const float ROTATE_DURATION_120 = 0.36;
+    public const float ROTATE_DURATION_180 = 0.44;
     public const float SQRT3 = 1.7320508075688772;
 
     // Precomputed unit pointy-top hex vertices (angles -30, 30, 90, 150, 210, 270 deg)
@@ -99,6 +94,18 @@ class HexBoardView extends Control
         new Vector2(0.0, -1.0),
     ])]
     public const array UNIT_HEX = [];
+
+    // Outward unit normals for each of the 6 hex edges (edge k connects UNIT_HEX[k] -> UNIT_HEX[(k+1)%6])
+    /** @var GDArray<Vector2> */
+    #[Init([
+        new Vector2(1.0, 0.0),
+        new Vector2(0.5, 0.8660254038),
+        new Vector2(-0.5, 0.8660254038),
+        new Vector2(-1.0, 0.0),
+        new Vector2(-0.5, -0.8660254038),
+        new Vector2(0.5, -0.8660254038),
+    ])]
+    public const array EDGE_NORMALS = [];
 
     /** @var GDArray<Vector2i> */
     #[Init([
@@ -146,9 +153,11 @@ class HexBoardView extends Control
     public GDArray|array $cell_reveal_delay = [];
     public GDArray|array $undo_stack = [];
 
-    // Geometry cache (rebuilt only on setup_board / resize -> zero trig/dict work per frame!)
+    // Geometry cache (local space around origin; rebuilt only on setup_board / resize)
     public float $cached_hex_size = 24.0;
     public Vector2 $cached_origin = Vector2::ZERO;
+    #[Init(new PackedVector2Array())]
+    public PackedVector2Array $cached_local_centers;
     #[Init(new PackedVector2Array())]
     public PackedVector2Array $cached_centers;
 
@@ -156,10 +165,7 @@ class HexBoardView extends Control
     public GDArray|array $cached_fill_polys = [];
 
     /** @var GDArray<PackedVector2Array> */
-    public GDArray|array $cached_bevel_top = [];
-
-    /** @var GDArray<PackedVector2Array> */
-    public GDArray|array $cached_bevel_bot = [];
+    public GDArray|array $cached_bevel_verts = [];
 
     /** @var GDArray<PackedVector2Array> */
     public GDArray|array $cached_lip_polys = [];
@@ -174,8 +180,6 @@ class HexBoardView extends Control
     public PackedVector2Array $cached_region_edges;
     #[Init(new PackedVector2Array())]
     public PackedVector2Array $cached_outer_edges;
-    #[Init([new PackedVector2Array(), new PackedVector2Array(), new PackedVector2Array()])]
-    public GDArray|array $cached_axis_rails = [];
 
     /** @var GDArray<Color> */
     public GDArray|array $cached_top_hi_cols = [];
@@ -233,8 +237,14 @@ class HexBoardView extends Control
     public bool $is_solved = false;
     public bool $is_input_locked = false;
 
-    // Toggled direction guide (-1 = OFF, 0 = q ↘, 1 = s ↙, 2 = r ↔)
-    public int $active_guide_axis = -1;
+    // Free 60-degree step board rotation (0..5; 0 = upright 0 deg, +1 = +60 deg CW, -1 = -60 deg CCW)
+    public int $rotation_step = 0;
+    public float $board_angle = 0.0;
+    public float $board_anim_from = 0.0;
+    public float $board_target_angle = 0.0;
+    public float $board_anim_t = 1.0;
+    public float $board_anim_duration = 0.26;
+    private bool $_is_rotating = false;
 
     // Memo mode (thinking scratchpad: dims board, highlights marked empty cells, fades afterimage on exit)
     public bool $memo_mode = false;
@@ -428,62 +438,146 @@ class HexBoardView extends Control
         $this->_mark_all_dirty();
     }
 
-    public function toggle_guide_axis(int $axis_idx): int
+    public function rotate_board_step(int $delta_steps): int
     {
-        if ($this->active_guide_axis === $axis_idx) {
-            $this->active_guide_axis = -1;
-        } else {
-            $this->active_guide_axis = $axis_idx;
+        if ($this->is_solved || $this->is_input_locked || $this->coords->is_empty() || $delta_steps === 0) {
+            return $this->rotation_step;
         }
-        $this->sfx_requested->emit('ui_click', 0.04);
-        $this->guide_axis_changed->emit($this->active_guide_axis);
-        $this->_mark_terrain_dirty();
-        return $this->active_guide_axis;
+
+        $this->_cancel_active_pointer();
+        $this->rotation_step = (($this->rotation_step + $delta_steps) % 6 + 6) % 6;
+        $this->board_anim_from = $this->board_angle;
+        $this->board_target_angle += (float) $delta_steps * (PI / 3.0);
+        $this->_start_rotation_anim();
+
+        $pitch = ($delta_steps < 0) ? 0.95 : 1.05;
+        $this->sfx_pitched_requested->emit('ui_click', $pitch);
+        $this->board_rotation_changed->emit($this->rotation_step);
+        $this->_mark_all_dirty();
+        return $this->rotation_step;
     }
 
-    public static function draw_guide_arrow_icon(Control $ctrl, int $axis_idx, bool $is_active): void
+    public function reset_board_rotation(): int
+    {
+        if ($this->is_solved || $this->is_input_locked || $this->coords->is_empty()) {
+            return $this->rotation_step;
+        }
+        if ($this->rotation_step === 0 && !$this->_is_rotating && absf($this->board_angle) < 0.0005) {
+            return $this->rotation_step;
+        }
+
+        $this->_cancel_active_pointer();
+        $this->rotation_step = 0;
+        $this->board_anim_from = $this->board_angle;
+        $this->board_target_angle = round($this->board_angle / TAU) * TAU;
+        $this->_start_rotation_anim();
+
+        $this->sfx_pitched_requested->emit('ui_click', 1.00);
+        $this->board_rotation_changed->emit($this->rotation_step);
+        $this->_mark_all_dirty();
+        return $this->rotation_step;
+    }
+
+    private function _cancel_active_pointer(): void
+    {
+        $this->pointer_down = false;
+        $this->is_dragging = false;
+        $this->active_cell = -1;
+        $this->press_elapsed = 0.0;
+        $this->long_press_triggered = false;
+    }
+
+    private function _start_rotation_anim(): void
+    {
+        $angle_diff = absf($this->board_target_angle - $this->board_anim_from);
+        if ($angle_diff <= 0.0005) {
+            $this->board_angle = (float) $this->rotation_step * (PI / 3.0);
+            $this->board_target_angle = $this->board_angle;
+            $this->board_anim_t = 1.0;
+            $this->_is_rotating = false;
+            $this->_update_rotated_centers();
+            return;
+        }
+        if ($angle_diff > PI * 0.85) {
+            $this->board_anim_duration = self::ROTATE_DURATION_180;
+        } elseif ($angle_diff > PI * 0.5) {
+            $this->board_anim_duration = self::ROTATE_DURATION_120;
+        } else {
+            $this->board_anim_duration = self::ROTATE_DURATION_60;
+        }
+        $this->board_anim_t = 0.0;
+        $this->_is_rotating = true;
+    }
+
+    public static function draw_tilt_arrow_icon(Control $ctrl, int $axis_idx, bool $is_active): void
     {
         /** @var Vector2 $c */
         $c = $ctrl->size->mul(0.5);
         /** @var Color $col */
         $col = $is_active ? Color::WHITE : self::GUIDE_ICON_DARK;
-        /** @var Vector2 $dir */
-        $dir = new Vector2(1.0, 0.0);
-        if ($axis_idx === 0) {
-            // q-axis: top-left to bottom-right (60 deg down-right)
-            $dir = new Vector2(0.5, 0.8660254)->normalized();
-        } elseif ($axis_idx === 1) {
-            // s-axis: top-right to bottom-left (60 deg down-left)
-            $dir = new Vector2(-0.5, 0.8660254)->normalized();
-        } else {
-            // r-axis: horizontal left-right
-            $dir = new Vector2(1.0, 0.0);
-        }
+        $w = 2.6;
+        $cap_r = $w * 0.48;
 
-        /** @var Vector2 $perp */
-        $perp = new Vector2(-$dir->y, $dir->x);
-        $half_len = 9.5;
-        /** @var Vector2 $p_start */
-        $p_start = $c->sub($dir->mul($half_len));
-        /** @var Vector2 $p_end */
-        $p_end = $c->add($dir->mul($half_len));
-        $ctrl->draw_line($p_start, $p_end, $col, 2.6, true);
-
-        $head_len = 5.4;
-        $wing = 4.4;
-        $ctrl->draw_line($p_end, $p_end->sub($dir->mul($head_len))->add($perp->mul($wing)), $col, 2.4, true);
-        $ctrl->draw_line($p_end, $p_end->sub($dir->mul($head_len))->sub($perp->mul($wing)), $col, 2.4, true);
         if ($axis_idx === 2) {
-            $ctrl->draw_line($p_start, $p_start->add($dir->mul($head_len))->add($perp->mul($wing)), $col, 2.4, true);
-            $ctrl->draw_line($p_start, $p_start->add($dir->mul($head_len))->sub($perp->mul($wing)), $col, 2.4, true);
+            // Center (0 deg): upright pointy-top hexagon with horizontal level bar
+            $hex_r = 9.6;
+            /** @var PackedVector2Array $pts */
+            $pts = new PackedVector2Array();
+            $pts->resize(7);
+            for ($k = 0; $k < 6; $k++) {
+                $pts[$k] = $c->add(self::UNIT_HEX[$k]->mul($hex_r));
+            }
+            $pts[6] = $pts[0];
+            $ctrl->draw_polyline($pts, $col, 2.3, true);
+
+            /** @var Color $bar_col */
+            $bar_col = new Color($col->r, $col->g, $col->b, 0.78);
+            /** @var Vector2 $bl */
+            $bl = $c->add(new Vector2(-4.4, 0.0));
+            /** @var Vector2 $br */
+            $br = $c->add(new Vector2(4.4, 0.0));
+            $ctrl->draw_line($bl, $br, $bar_col, 2.2, true);
+            $ctrl->draw_circle($bl, 1.05, $bar_col);
+            $ctrl->draw_circle($br, 1.05, $bar_col);
+            return;
         }
 
-        /** @var Color $rail_col */
-        $rail_col = new Color($col->r, $col->g, $col->b, 0.45);
-        $rail_off = 7.2;
-        $rail_half = 6.2;
-        $ctrl->draw_line($c->add($perp->mul($rail_off))->sub($dir->mul($rail_half)), $c->add($perp->mul($rail_off))->add($dir->mul($rail_half)), $rail_col, 1.6, true);
-        $ctrl->draw_line($c->sub($perp->mul($rail_off))->sub($dir->mul($rail_half)), $c->sub($perp->mul($rail_off))->add($dir->mul($rail_half)), $rail_col, 1.6, true);
+        // Left button (axis 0, -60 deg CCW) / Right button (axis 1, +60 deg CW): curved turn-down arrow (⤵ & mirrored)
+        $is_cw = ($axis_idx === 1);
+        $r = 10.5;
+        /** @var Vector2 $arc_c */
+        $arc_c = $c->add(new Vector2($is_cw ? -2.2 : 2.2, 4.2));
+        $start_a = $is_cw ? (-PI * 0.72) : (-PI * 0.28);
+        $end_a = $is_cw ? (PI * 0.08) : (-PI * 1.08);
+        if ($is_cw) {
+            $ctrl->draw_arc($arc_c, $r, $start_a, $end_a, 22, $col, $w, true);
+        } else {
+            $ctrl->draw_arc($arc_c, $r, $end_a, $start_a, 22, $col, $w, true);
+        }
+
+        /** @var Vector2 $p_start */
+        $p_start = $arc_c->add(new Vector2(cos($start_a) * $r, sin($start_a) * $r));
+        /** @var Vector2 $tip */
+        $tip = $arc_c->add(new Vector2(cos($end_a) * $r, sin($end_a) * $r));
+        $ctrl->draw_circle($p_start, $cap_r, $col);
+        $ctrl->draw_circle($tip, $cap_r, $col);
+
+        /** @var Vector2 $tang */
+        $tang = $is_cw
+            ? new Vector2(-sin($end_a), cos($end_a))->normalized()
+            : new Vector2(sin($end_a), -cos($end_a))->normalized();
+        /** @var Vector2 $perp */
+        $perp = new Vector2(-$tang->y, $tang->x);
+        $head_len = 5.6;
+        $wing = 4.6;
+        /** @var Vector2 $w1 */
+        $w1 = $tip->sub($tang->mul($head_len))->add($perp->mul($wing));
+        /** @var Vector2 $w2 */
+        $w2 = $tip->sub($tang->mul($head_len))->sub($perp->mul($wing));
+        $ctrl->draw_line($tip, $w1, $col, $w, true);
+        $ctrl->draw_line($tip, $w2, $col, $w, true);
+        $ctrl->draw_circle($w1, $cap_r, $col);
+        $ctrl->draw_circle($w2, $cap_r, $col);
     }
 
     public function setup_board(GDDictionary $puzzle): void
@@ -550,7 +644,13 @@ class HexBoardView extends Control
         $this->board_flash_alpha = 0.0;
         $this->wrong_flash_cell = -1;
         $this->wrong_flash_timer = 0.0;
-        $this->active_guide_axis = -1;
+        $this->rotation_step = 0;
+        $this->board_angle = 0.0;
+        $this->board_anim_from = 0.0;
+        $this->board_target_angle = 0.0;
+        $this->board_anim_t = 1.0;
+        $this->board_anim_duration = self::ROTATE_DURATION_60;
+        $this->_is_rotating = false;
         $this->is_solved = false;
         $this->is_input_locked = false;
         $this->pointer_down = false;
@@ -559,7 +659,7 @@ class HexBoardView extends Control
         $this->win_wave_time = -1.0;
 
         $this->_rebuild_geometry_cache();
-        $this->guide_axis_changed->emit($this->active_guide_axis);
+        $this->board_rotation_changed->emit($this->rotation_step);
         $this->memo_mode_changed->emit(false);
         $this->_emit_region_status();
         $this->_mark_all_dirty();
@@ -596,6 +696,24 @@ class HexBoardView extends Control
         $need_terrain = false;
         $need_dynamic = false;
         $this->pulse_time += $delta;
+
+        // Smooth ease-out 60-degree step board rotation animation
+        if ($this->_is_rotating) {
+            $this->board_anim_t = minf(1.0, $this->board_anim_t + $delta / maxf(0.05, $this->board_anim_duration));
+            $inv = 1.0 - $this->board_anim_t;
+            $ease = 1.0 - $inv * $inv * $inv;
+            $this->board_angle = lerpf($this->board_anim_from, $this->board_target_angle, $ease);
+            if ($this->board_anim_t >= 1.0) {
+                // Normalize landed angle to canonical [0, TAU) so repeated full spins never drift
+                $canonical = (float) $this->rotation_step * (PI / 3.0);
+                $this->board_angle = $canonical;
+                $this->board_target_angle = $canonical;
+                $this->_is_rotating = false;
+            }
+            $this->_update_rotated_centers();
+            $need_terrain = true;
+            $need_dynamic = true;
+        }
 
         // Only redraw the lightweight dynamic layer (~11 moles) for living idle breathing
         if ($this->_has_any_mole() || $this->_has_any_conflict()) {
@@ -737,6 +855,9 @@ class HexBoardView extends Control
     public function _gui_input(InputEvent $event): void
     {
         if ($this->is_solved || $this->is_input_locked || $this->coords->is_empty()) {
+            return;
+        }
+        if ($this->_is_rotating && absf($this->board_angle - $this->board_target_angle) > 0.04) {
             return;
         }
 
@@ -1202,7 +1323,7 @@ class HexBoardView extends Control
             return;
         }
 
-        $pad = 6.0;
+        $pad = 8.0;
         $avail_w = maxf(10.0, $this->size->x - $pad * 2.0);
         $avail_h = maxf(10.0, $this->size->y - $pad * 2.0);
         $d = (float) (2 * $this->hex_radius + 1);
@@ -1217,10 +1338,10 @@ class HexBoardView extends Control
         $memo_ring_rad = $h * 0.87;
         $m = $this->coords->size();
 
+        $this->cached_local_centers->resize($m);
         $this->cached_centers->resize($m);
         $this->cached_fill_polys->clear();
-        $this->cached_bevel_top->clear();
-        $this->cached_bevel_bot->clear();
+        $this->cached_bevel_verts->clear();
         $this->cached_lip_polys->clear();
         $this->cached_memo_ring_polys->clear();
         $this->cached_lip_rids = new PackedInt32Array();
@@ -1231,27 +1352,21 @@ class HexBoardView extends Control
         $region_edges = new PackedVector2Array();
         /** @var PackedVector2Array $outer_edges */
         $outer_edges = new PackedVector2Array();
-        /** @var PackedVector2Array $rail_q */
-        $rail_q = new PackedVector2Array();
-        /** @var PackedVector2Array $rail_s */
-        $rail_s = new PackedVector2Array();
-        /** @var PackedVector2Array $rail_r */
-        $rail_r = new PackedVector2Array();
 
         for ($i = 0; $i < $m; $i++) {
             /** @var Vector2i $v */
             $v = $this->coords[$i];
-            $cx = $this->cached_origin->x + $h * self::SQRT3 * ((float) $v->x + (float) $v->y * 0.5);
-            $cy = $this->cached_origin->y + $h * 1.5 * (float) $v->y;
-            /** @var Vector2 $center */
-            $center = new Vector2($cx, $cy);
-            $this->cached_centers[$i] = $center;
+            $lx = $h * self::SQRT3 * ((float) $v->x + (float) $v->y * 0.5);
+            $ly = $h * 1.5 * (float) $v->y;
+            /** @var Vector2 $local_center */
+            $local_center = new Vector2($lx, $ly);
+            $this->cached_local_centers[$i] = $local_center;
 
             /** @var PackedVector2Array $fp */
             $fp = new PackedVector2Array();
             $fp->resize(6);
             for ($k = 0; $k < 6; $k++) {
-                $fp[$k] = $center->add(self::UNIT_HEX[$k]->mul($fill_rad));
+                $fp[$k] = $local_center->add(self::UNIT_HEX[$k]->mul($fill_rad));
             }
             $this->cached_fill_polys->append($fp);
 
@@ -1259,55 +1374,29 @@ class HexBoardView extends Control
             $mr = new PackedVector2Array();
             $mr->resize(7);
             for ($k = 0; $k < 6; $k++) {
-                $mr[$k] = $center->add(self::UNIT_HEX[$k]->mul($memo_ring_rad));
+                $mr[$k] = $local_center->add(self::UNIT_HEX[$k]->mul($memo_ring_rad));
             }
             $mr[6] = $mr[0];
             $this->cached_memo_ring_polys->append($mr);
 
-            /** @var PackedVector2Array $bt */
-            $bt = new PackedVector2Array([
-                $center->add(self::UNIT_HEX[3]->mul($bevel_rad)),
-                $center->add(self::UNIT_HEX[4]->mul($bevel_rad)),
-                $center->add(self::UNIT_HEX[5]->mul($bevel_rad)),
-                $center->add(self::UNIT_HEX[0]->mul($bevel_rad)),
-            ]);
-            $this->cached_bevel_top->append($bt);
-
-            /** @var PackedVector2Array $bb */
-            $bb = new PackedVector2Array([
-                $center->add(self::UNIT_HEX[0]->mul($bevel_rad)),
-                $center->add(self::UNIT_HEX[1]->mul($bevel_rad)),
-                $center->add(self::UNIT_HEX[2]->mul($bevel_rad)),
-                $center->add(self::UNIT_HEX[3]->mul($bevel_rad)),
-            ]);
-            $this->cached_bevel_bot->append($bb);
-
-            // Only cells missing a lower neighbor need the bottom 3D lip polygon
-            $has_br = $this->coord_to_id->has($v->add(self::HEX_DIRS[1]));
-            $has_bl = $this->coord_to_id->has($v->add(self::HEX_DIRS[2]));
-            if (!$has_br || !$has_bl) {
-                /** @var PackedVector2Array $lp */
-                $lp = new PackedVector2Array();
-                $lp->resize(6);
-                /** @var Vector2 $lip_c */
-                $lip_c = $center->add(new Vector2(0.0, 4.0));
-                for ($k = 0; $k < 6; $k++) {
-                    $lp[$k] = $lip_c->add(self::UNIT_HEX[$k]->mul($fill_rad));
-                }
-                $this->cached_lip_polys->append($lp);
-                $this->cached_lip_rids->append((int) $this->regions[$i]);
+            /** @var PackedVector2Array $bv */
+            $bv = new PackedVector2Array();
+            $bv->resize(6);
+            for ($k = 0; $k < 6; $k++) {
+                $bv[$k] = $local_center->add(self::UNIT_HEX[$k]->mul($bevel_rad));
             }
+            $this->cached_bevel_verts->append($bv);
 
-            // Precompute all edge batches (region borders, inner grid, outer border, 3 axis rails)
+            // Cache all perimeter hexes for the soft 3D bottom lip so it stays seamlessly below the board at any tilt angle
+            $is_perimeter = false;
             $rid = (int) $this->regions[$i];
-            $s = -(int) $v->x - (int) $v->y;
             for ($dir_idx = 0; $dir_idx < 6; $dir_idx++) {
                 /** @var Vector2i $nv */
                 $nv = $v->add(self::HEX_DIRS[$dir_idx]);
                 /** @var Vector2 $p1 */
-                $p1 = $center->add(self::UNIT_HEX[$dir_idx]->mul($h));
+                $p1 = $local_center->add(self::UNIT_HEX[$dir_idx]->mul($h));
                 /** @var Vector2 $p2 */
-                $p2 = $center->add(self::UNIT_HEX[($dir_idx + 1) % 6]->mul($h));
+                $p2 = $local_center->add(self::UNIT_HEX[($dir_idx + 1) % 6]->mul($h));
                 if ($this->coord_to_id->has($nv)) {
                     $nid = (int) $this->coord_to_id[$nv];
                     if ($nid > $i) {
@@ -1318,39 +1407,44 @@ class HexBoardView extends Control
                             $region_edges->append($p1);
                             $region_edges->append($p2);
                         }
-
-                        $ns = -(int) $nv->x - (int) $nv->y;
-                        if ($nv->x !== $v->x) {
-                            $rail_q->append($p1);
-                            $rail_q->append($p2);
-                        }
-                        if ($ns !== $s) {
-                            $rail_s->append($p1);
-                            $rail_s->append($p2);
-                        }
-                        if ($nv->y !== $v->y) {
-                            $rail_r->append($p1);
-                            $rail_r->append($p2);
-                        }
                     }
                 } else {
+                    $is_perimeter = true;
                     $outer_edges->append($p1);
                     $outer_edges->append($p2);
-                    // Also include outer perimeter in each axis rail so lanes close cleanly at the ends
-                    $rail_q->append($p1);
-                    $rail_q->append($p2);
-                    $rail_s->append($p1);
-                    $rail_s->append($p2);
-                    $rail_r->append($p1);
-                    $rail_r->append($p2);
                 }
+            }
+
+            if ($is_perimeter) {
+                $this->cached_lip_polys->append($fp);
+                $this->cached_lip_rids->append($rid);
             }
         }
 
         $this->cached_inner_edges = $inner_edges;
         $this->cached_region_edges = $region_edges;
         $this->cached_outer_edges = $outer_edges;
-        $this->cached_axis_rails = collect([$rail_q, $rail_s, $rail_r]);
+        $this->_update_rotated_centers();
+    }
+
+    private function _update_rotated_centers(): void
+    {
+        $m = $this->cached_local_centers->size();
+        if ($this->cached_centers->size() !== $m) {
+            $this->cached_centers->resize($m);
+        }
+        $ca = cos($this->board_angle);
+        $sa = sin($this->board_angle);
+        $ox = $this->cached_origin->x;
+        $oy = $this->cached_origin->y;
+        for ($i = 0; $i < $m; $i++) {
+            /** @var Vector2 $lc */
+            $lc = $this->cached_local_centers[$i];
+            $this->cached_centers[$i] = new Vector2(
+                $ox + $lc->x * $ca - $lc->y * $sa,
+                $oy + $lc->x * $sa + $lc->y * $ca
+            );
+        }
     }
 
     private function _cell_center(int $cid): Vector2
@@ -1361,7 +1455,9 @@ class HexBoardView extends Control
         $h = $this->cached_hex_size;
         /** @var Vector2i $v */
         $v = $this->coords[$cid];
-        return $this->cached_origin->add(new Vector2($h * self::SQRT3 * ((float) $v->x + (float) $v->y * 0.5), $h * 1.5 * (float) $v->y));
+        /** @var Vector2 $local */
+        $local = new Vector2($h * self::SQRT3 * ((float) $v->x + (float) $v->y * 0.5), $h * 1.5 * (float) $v->y);
+        return $this->cached_origin->add($local->rotated($this->board_angle));
     }
 
     private function _pos_to_cell(Vector2 $pos, bool $tighten_for_drag): int
@@ -1374,7 +1470,7 @@ class HexBoardView extends Control
             return -1;
         }
         /** @var Vector2 $local */
-        $local = $pos->sub($this->cached_origin);
+        $local = $pos->sub($this->cached_origin)->rotated(-$this->board_angle);
         $fq = (self::SQRT3 / 3.0 * $local->x - 1.0 / 3.0 * $local->y) / $h;
         $fr = (2.0 / 3.0 * $local->y) / $h;
         $fs = -$fq - $fr;
@@ -1415,6 +1511,7 @@ class HexBoardView extends Control
     private function _spawn_correct_ripple(int $cid, int $rid): void
     {
         $this->ripples->append(dict([
+            'cid' => $cid,
             'center' => $this->_cell_center($cid),
             'color' => self::PALETTE[$rid % self::PALETTE->size()],
             't' => 0.0,
@@ -1527,7 +1624,7 @@ class HexBoardView extends Control
     }
 
     // =========================================================================
-    // LAYER A: STATIC TERRAIN (Cached geometry, zero draw_set_transform, dirty-only!)
+    // LAYER A: STATIC TERRAIN (Cached local geometry + upright flora/rocks, dirty-only!)
     // =========================================================================
     private function _draw_terrain(Control $c): void
     {
@@ -1543,12 +1640,25 @@ class HexBoardView extends Control
         $pit_top_shadow = new Color(0.18, 0.12, 0.08, 0.30);
         /** @var Color $pit_bot_light */
         $pit_bot_light = new Color(1.0, 1.0, 1.0, 0.26);
-        /** @var Color $lane_light_tint */
-        $lane_light_tint = new Color(1.0, 1.0, 1.0, 0.30);
-        /** @var Color $lane_dim_tint */
-        $lane_dim_tint = new Color(0.20, 0.14, 0.10, 0.08);
 
-        // 0. Soft bottom 3D lip (only lower-perimeter hexes!)
+        // Precompute screen-space lighting weights for the 6 shared hex edge directions
+        // so sunlight always stays overhead even while the board smoothly rotates
+        /** @var Vector2 $light_dir */
+        $light_dir = new Vector2(-0.32, -0.947);
+        /** @var GDArray<bool> $edge_is_hi */
+        $edge_is_hi = collect();
+        /** @var GDArray<float> $edge_strength */
+        $edge_strength = collect();
+        for ($e = 0; $e < 6; $e++) {
+            /** @var Vector2 $n_world */
+            $n_world = self::EDGE_NORMALS[$e]->rotated($this->board_angle);
+            $dot = $n_world->dot($light_dir);
+            $edge_is_hi->append($dot >= 0.0);
+            $edge_strength->append(clampf(absf($dot) * 3.2, 0.0, 1.0));
+        }
+
+        // 0. Soft bottom 3D lip (screen-down offset +4px, rotated perimeter hexes)
+        $c->draw_set_transform($this->cached_origin->add(new Vector2(0.0, 4.0)), $this->board_angle, Vector2::ONE);
         for ($li = 0; $li < $this->cached_lip_polys->size(); $li++) {
             $lrid = (int) $this->cached_lip_rids[$li] % self::PALETTE->size();
             /** @var Color $lip_col */
@@ -1556,13 +1666,69 @@ class HexBoardView extends Control
             $c->draw_colored_polygon($this->cached_lip_polys[$li], $lip_col);
         }
 
-        // 1. Seamless hex fills + 2-polyline bevels + meadow grass / trampled grass / rocks
-        $memo_ring_w = maxf(2.4, $h * 0.11);
-        /** @var Color $memo_inner_glow */
-        $memo_inner_glow = new Color(1.0, 1.0, 1.0, 0.14);
-        /** @var Color $memo_ring_col */
-        $memo_ring_col = new Color(1.0, 1.0, 1.0, 0.94);
+        // 1. Seamless hex fills + screen-lit puffy bevels (in rotated board space)
+        $c->draw_set_transform($this->cached_origin, $this->board_angle, Vector2::ONE);
+        /** @var GDArray<int> $memo_hi_cells */
+        $memo_hi_cells = collect();
 
+        for ($i = 0; $i < $this->coords->size(); $i++) {
+            $rid = (int) $this->regions[$i] % self::PALETTE->size();
+            /** @var CellState $st */
+            $st = $this->states[$i];
+            $is_trampled = ($st === CellState::CROSS && (float) $this->cell_reveal_delay[$i] <= 0.0);
+            $is_rock = ($st === CellState::WRONG_CROSS);
+            $is_memo_hi = ($this->memo_mode && $st === CellState::EMPTY && $i < $this->memo_cells->size() && (bool) $this->memo_cells[$i]);
+            $use_dim = ($this->memo_mode && !$is_memo_hi);
+            if ($is_memo_hi) {
+                $memo_hi_cells->append($i);
+            }
+
+            /** @var PackedVector2Array $bv */
+            $bv = $this->cached_bevel_verts[$i];
+
+            if ($is_trampled || $is_rock) {
+                /** @var Color $pit_col */
+                $pit_col = $use_dim
+                    ? ($is_trampled ? $this->cached_dim_pit_cols[$rid] : $this->cached_dim_rock_pit_cols[$rid])
+                    : ($is_trampled ? $this->cached_pit_cols[$rid] : $this->cached_rock_pit_cols[$rid]);
+                $c->draw_colored_polygon($this->cached_fill_polys[$i], $pit_col);
+                // Recessed inset lighting: dark shadow on upper edges, thin catch-light on lower edges
+                for ($e = 0; $e < 6; $e++) {
+                    $str = (float) $edge_strength[$e];
+                    if ($str <= 0.02) {
+                        continue;
+                    }
+                    if ((bool) $edge_is_hi[$e]) {
+                        $c->draw_line($bv[$e], $bv[($e + 1) % 6], new Color($pit_top_shadow->r, $pit_top_shadow->g, $pit_top_shadow->b, $pit_top_shadow->a * $str), $bevel_w * 1.15, true);
+                    } else {
+                        $c->draw_line($bv[$e], $bv[($e + 1) % 6], new Color($pit_bot_light->r, $pit_bot_light->g, $pit_bot_light->b, $pit_bot_light->a * $str), 1.6, true);
+                    }
+                }
+            } else {
+                /** @var Color $fill_col */
+                $fill_col = $use_dim ? $this->cached_dim_fill_cols[$rid] : self::PALETTE[$rid];
+                /** @var Color $top_hi_col */
+                $top_hi_col = $use_dim ? $this->cached_dim_top_hi_cols[$rid] : $this->cached_top_hi_cols[$rid];
+                /** @var Color $bot_sh_col */
+                $bot_sh_col = $use_dim ? $this->cached_dim_bot_sh_cols[$rid] : $this->cached_bot_sh_cols[$rid];
+                $c->draw_colored_polygon($this->cached_fill_polys[$i], $fill_col);
+                // Sunlit puffy raised bevel: bright upper-left rim, warm shaded lower-right rim
+                for ($e = 0; $e < 6; $e++) {
+                    $str = (float) $edge_strength[$e];
+                    if ($str <= 0.02) {
+                        continue;
+                    }
+                    if ((bool) $edge_is_hi[$e]) {
+                        $c->draw_line($bv[$e], $bv[($e + 1) % 6], new Color($top_hi_col->r, $top_hi_col->g, $top_hi_col->b, $top_hi_col->a * $str), $bevel_w, true);
+                    } else {
+                        $c->draw_line($bv[$e], $bv[($e + 1) % 6], new Color($bot_sh_col->r, $bot_sh_col->g, $bot_sh_col->b, $bot_sh_col->a * $str), $bevel_w, true);
+                    }
+                }
+            }
+        }
+
+        // 2. Upright cell surface flora / obstacles (screen space so grass & rocks always stand upright)
+        $c->draw_set_transform(Vector2::ZERO, 0.0, Vector2::ONE);
         for ($i = 0; $i < $this->coords->size(); $i++) {
             /** @var Vector2 $center */
             $center = $this->cached_centers[$i];
@@ -1575,41 +1741,6 @@ class HexBoardView extends Control
             $is_memo_hi = ($this->memo_mode && $st === CellState::EMPTY && $i < $this->memo_cells->size() && (bool) $this->memo_cells[$i]);
             $use_dim = ($this->memo_mode && !$is_memo_hi);
 
-            if ($is_trampled || $is_rock) {
-                /** @var Color $pit_col */
-                $pit_col = $use_dim
-                    ? ($is_trampled ? $this->cached_dim_pit_cols[$rid] : $this->cached_dim_rock_pit_cols[$rid])
-                    : ($is_trampled ? $this->cached_pit_cols[$rid] : $this->cached_rock_pit_cols[$rid]);
-                $c->draw_colored_polygon($this->cached_fill_polys[$i], $pit_col);
-                // Recessed inset lighting: dark shadow on upper edges, thin catch-light on lower edges
-                $c->draw_polyline($this->cached_bevel_top[$i], $pit_top_shadow, $bevel_w * 1.15, true);
-                $c->draw_polyline($this->cached_bevel_bot[$i], $pit_bot_light, 1.6, true);
-            } else {
-                /** @var Color $fill_col */
-                $fill_col = $use_dim ? $this->cached_dim_fill_cols[$rid] : self::PALETTE[$rid];
-                /** @var Color $top_hi_col */
-                $top_hi_col = $use_dim ? $this->cached_dim_top_hi_cols[$rid] : $this->cached_top_hi_cols[$rid];
-                /** @var Color $bot_sh_col */
-                $bot_sh_col = $use_dim ? $this->cached_dim_bot_sh_cols[$rid] : $this->cached_bot_sh_cols[$rid];
-                $c->draw_colored_polygon($this->cached_fill_polys[$i], $fill_col);
-                // Sunlit puffy raised bevel: bright top-left rim, warm shaded bottom-right rim
-                $c->draw_polyline($this->cached_bevel_top[$i], $top_hi_col, $bevel_w, true);
-                $c->draw_polyline($this->cached_bevel_bot[$i], $bot_sh_col, $bevel_w, true);
-            }
-
-            // Clean alternating 1-lane stripe wash when a direction guide button is toggled ON (no zigzag borders)
-            if ($this->active_guide_axis >= 0) {
-                /** @var Vector2i $v */
-                $v = $this->coords[$i];
-                $lane_val = ($this->active_guide_axis === 0) ? (int) $v->x : (($this->active_guide_axis === 1) ? (-(int) $v->x - (int) $v->y) : (int) $v->y);
-                if ((($lane_val + 100) % 2) === 0) {
-                    $c->draw_colored_polygon($this->cached_fill_polys[$i], $lane_light_tint);
-                } else {
-                    $c->draw_colored_polygon($this->cached_fill_polys[$i], $lane_dim_tint);
-                }
-            }
-
-            // Cell surface flora / obstacle (zero draw_set_transform!)
             if ($is_rock) {
                 if ($this->wrong_flash_cell !== $i || $this->wrong_flash_timer <= 0.0) {
                     $this->_draw_buried_rock($c, $center, $tile_diam * 0.28 * $sc);
@@ -1619,14 +1750,25 @@ class HexBoardView extends Control
             } elseif ($st === CellState::EMPTY) {
                 $this->_draw_meadow_grass($c, $center, $tile_diam * 0.28 * $sc, $rid, $i, $use_dim);
             }
+        }
 
-            if ($is_memo_hi && $i < $this->cached_memo_ring_polys->size()) {
-                $c->draw_colored_polygon($this->cached_fill_polys[$i], $memo_inner_glow);
-                $c->draw_polyline($this->cached_memo_ring_polys[$i], $memo_ring_col, $memo_ring_w, true);
+        // 3. Memo-mode rings + batched grid & region borders (back in rotated board space)
+        $c->draw_set_transform($this->cached_origin, $this->board_angle, Vector2::ONE);
+        if (!$memo_hi_cells->is_empty()) {
+            $memo_ring_w = maxf(2.4, $h * 0.11);
+            /** @var Color $memo_inner_glow */
+            $memo_inner_glow = new Color(1.0, 1.0, 1.0, 0.14);
+            /** @var Color $memo_ring_col */
+            $memo_ring_col = new Color(1.0, 1.0, 1.0, 0.94);
+            foreach ($memo_hi_cells as $mcid_var) {
+                $mcid = (int) $mcid_var;
+                if ($mcid < $this->cached_memo_ring_polys->size()) {
+                    $c->draw_colored_polygon($this->cached_fill_polys[$mcid], $memo_inner_glow);
+                    $c->draw_polyline($this->cached_memo_ring_polys[$mcid], $memo_ring_col, $memo_ring_w, true);
+                }
             }
         }
 
-        // 2. Batched grid & region borders (3 single draw_multiline calls total!)
         if (!$this->cached_inner_edges->is_empty()) {
             $c->draw_multiline($this->cached_inner_edges, new Color(1.0, 1.0, 1.0, 0.36), 1.2, true);
         }
@@ -1636,6 +1778,7 @@ class HexBoardView extends Control
         if (!$this->cached_outer_edges->is_empty()) {
             $c->draw_multiline($this->cached_outer_edges, new Color('#8A6D5C'), 2.8, true);
         }
+        $c->draw_set_transform(Vector2::ZERO, 0.0, Vector2::ONE);
     }
 
     /**
@@ -1841,21 +1984,25 @@ class HexBoardView extends Control
 
         $charging_non_mole_cid = ($charging_cid >= 0 && $this->states[$charging_cid] !== CellState::MOLE) ? $charging_cid : -1;
 
-        // 1. Conflict pulse overlays (only on conflicting cells)
-        for ($i = 0; $i < $this->coords->size(); $i++) {
-            if ($this->conflicts[$i]) {
-                $alpha = 0.25 + 0.22 * sin($this->pulse_time * 7.0);
-                /** @var PackedVector2Array $poly */
-                $poly = $this->cached_fill_polys[$i];
-                $c->draw_colored_polygon($poly, new Color(self::ERROR_COLOR->r, self::ERROR_COLOR->g, self::ERROR_COLOR->b, $alpha * 0.52));
-                /** @var PackedVector2Array $ring */
-                $ring = $poly->duplicate();
-                $ring->append($poly[0]);
-                $c->draw_polyline($ring, new Color(self::ERROR_COLOR->r, self::ERROR_COLOR->g, self::ERROR_COLOR->b, 0.92), 3.0, true);
+        // 1. Conflict pulse overlays (only on conflicting cells, in rotated board space)
+        if ($this->_has_any_conflict()) {
+            $c->draw_set_transform($this->cached_origin, $this->board_angle, Vector2::ONE);
+            for ($i = 0; $i < $this->coords->size(); $i++) {
+                if ($this->conflicts[$i]) {
+                    $alpha = 0.25 + 0.22 * sin($this->pulse_time * 7.0);
+                    /** @var PackedVector2Array $poly */
+                    $poly = $this->cached_fill_polys[$i];
+                    $c->draw_colored_polygon($poly, new Color(self::ERROR_COLOR->r, self::ERROR_COLOR->g, self::ERROR_COLOR->b, $alpha * 0.52));
+                    /** @var PackedVector2Array $ring */
+                    $ring = $poly->duplicate();
+                    $ring->append($poly[0]);
+                    $c->draw_polyline($ring, new Color(self::ERROR_COLOR->r, self::ERROR_COLOR->g, self::ERROR_COLOR->b, 0.92), 3.0, true);
+                }
             }
+            $c->draw_set_transform(Vector2::ZERO, 0.0, Vector2::ONE);
         }
 
-        // 2. Living moles (at most D <= 11 cells!)
+        // 2. Living moles (at most D <= 11 cells; always upright in screen space even during board tilt!)
         for ($i = 0; $i < $this->coords->size(); $i++) {
             if ($this->states[$i] !== CellState::MOLE) {
                 continue;
@@ -1870,9 +2017,8 @@ class HexBoardView extends Control
 
             $jump_y = 0.0;
             if ($this->win_wave_time >= 0.0) {
-                /** @var Vector2i $v */
-                $v = $this->coords[$i];
-                $wave_phase = $this->win_wave_time * 7.5 - (float) ((int) $v->x + $this->hex_radius) * 0.42 - (float) ((int) $v->y + $this->hex_radius) * 0.22;
+                $norm_x = ($center->x - ($this->cached_origin->x - $tile_diam * (float) $this->hex_radius)) / maxf(1.0, $tile_diam);
+                $wave_phase = $this->win_wave_time * 7.5 - $norm_x * 0.42;
                 if ($wave_phase > 0.0 && $wave_phase < PI) {
                     $jump_y = -sin($wave_phase) * $tile_diam * 0.26;
                 }
@@ -1938,6 +2084,7 @@ class HexBoardView extends Control
             $ghost_fill = new Color(1.0, 1.0, 1.0, 0.22 * $ease);
             /** @var Color $ghost_ring */
             $ghost_ring = new Color(1.0, 1.0, 1.0, 0.90 * $ease);
+            $c->draw_set_transform($this->cached_origin, $this->board_angle, Vector2::ONE);
             foreach ($this->memo_afterimage_cells as $cid_var) {
                 $cid = (int) $cid_var;
                 if ($cid >= 0 && $cid < $this->cached_fill_polys->size() && $cid < $this->cached_memo_ring_polys->size()) {
@@ -1945,6 +2092,7 @@ class HexBoardView extends Control
                     $c->draw_polyline($this->cached_memo_ring_polys[$cid], $ghost_ring, $ring_w, true);
                 }
             }
+            $c->draw_set_transform(Vector2::ZERO, 0.0, Vector2::ONE);
         }
 
         // 3. Wrong-mole flash (at most 1 cell)
@@ -2017,10 +2165,13 @@ class HexBoardView extends Control
             $rp_col = $rp['color'];
             $col = $rp_col->lightened(0.25);
             $col->a = $alpha;
-            $c->draw_arc($rp['center'], $cur_r, 0.0, TAU, 40, $col, 6.0 * (1.0 - $prog * 0.5), true);
+            $rp_cid = (int) ($rp['cid'] ?? -1);
+            /** @var Vector2 $rp_center */
+            $rp_center = ($rp_cid >= 0 && $rp_cid < $this->cached_centers->size()) ? $this->cached_centers[$rp_cid] : $rp['center'];
+            $c->draw_arc($rp_center, $cur_r, 0.0, TAU, 40, $col, 6.0 * (1.0 - $prog * 0.5), true);
             /** @var Color $white_ring */
             $white_ring = new Color(1.0, 1.0, 1.0, $alpha * 0.9);
-            $c->draw_arc($rp['center'], $cur_r * 0.85, 0.0, TAU, 40, $white_ring, 3.0, true);
+            $c->draw_arc($rp_center, $cur_r * 0.85, 0.0, TAU, 40, $white_ring, 3.0, true);
         }
     }
 }
