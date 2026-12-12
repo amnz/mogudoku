@@ -5,7 +5,7 @@ signal state_changed(region_status: Array)
 signal mistake_occurred
 signal correct_mole_placed(region_id: int)
 signal puzzle_solved
-signal guide_axis_changed(axis_idx: int)
+signal board_rotation_changed(rotation_step: int)
 signal memo_mode_changed(enabled: bool)
 signal sfx_requested(sfx_name: String, pitch_jitter: float)
 signal sfx_pitched_requested(sfx_name: String, pitch: float)
@@ -14,15 +14,17 @@ const PALETTE: Array[Color] = [Color("#F5A3B7"), Color("#7DC4E8"), Color("#8FD18
 const GRASS_STYLE_BY_COLOR: Array[int] = [1, 1, 0, 0, 3, 4, 4, 2, 2, 3, 5]
 const COMBO_PITCHES: Array[float] = [0.96, 1.02, 1.08, 1.15, 1.22, 1.30, 1.38, 1.47, 1.56, 1.65]
 const ERROR_COLOR: Color = Color("#E55353")
-const GUIDE_BTN_BG: Color = Color("#FFFFFF")
-const GUIDE_BTN_ACTIVE: Color = Color("#5A9E8F")
 const GUIDE_ICON_DARK: Color = Color("#4A352B")
 const LONG_PRESS_DURATION: float = 0.26
 const LONG_PRESS_VISUAL_START: float = 0.06
 const DRAG_THRESHOLD: float = 12.0
 const MEMO_AFTERIMAGE_DURATION: float = 0.42
+const ROTATE_DURATION_60: float = 0.26
+const ROTATE_DURATION_120: float = 0.36
+const ROTATE_DURATION_180: float = 0.44
 const SQRT3: float = 1.7320508075688772
 const UNIT_HEX: Array[Vector2] = [Vector2(0.8660254038, -0.5), Vector2(0.8660254038, 0.5), Vector2(0.0, 1.0), Vector2(-0.8660254038, 0.5), Vector2(-0.8660254038, -0.5), Vector2(0.0, -1.0)]
+const EDGE_NORMALS: Array[Vector2] = [Vector2(1.0, 0.0), Vector2(0.5, 0.8660254038), Vector2(-0.5, 0.8660254038), Vector2(-1.0, 0.0), Vector2(-0.5, -0.8660254038), Vector2(0.5, -0.8660254038)]
 const HEX_DIRS: Array[Vector2i] = [Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 1), Vector2i(-1, 0), Vector2i(0, -1), Vector2i(1, -1)]
 
 var tex_mole_happy: Texture2D = null
@@ -44,17 +46,16 @@ var cell_reveal_delay: Array[float] = []
 var undo_stack: Array = []
 var cached_hex_size: float = 24.0
 var cached_origin: Vector2 = Vector2.ZERO
+var cached_local_centers: PackedVector2Array = PackedVector2Array()
 var cached_centers: PackedVector2Array = PackedVector2Array()
 var cached_fill_polys: Array[PackedVector2Array] = []
-var cached_bevel_top: Array[PackedVector2Array] = []
-var cached_bevel_bot: Array[PackedVector2Array] = []
+var cached_bevel_verts: Array[PackedVector2Array] = []
 var cached_lip_polys: Array[PackedVector2Array] = []
 var cached_memo_ring_polys: Array[PackedVector2Array] = []
 var cached_lip_rids: PackedInt32Array = PackedInt32Array()
 var cached_inner_edges: PackedVector2Array = PackedVector2Array()
 var cached_region_edges: PackedVector2Array = PackedVector2Array()
 var cached_outer_edges: PackedVector2Array = PackedVector2Array()
-var cached_axis_rails: Array = [PackedVector2Array(), PackedVector2Array(), PackedVector2Array()]
 var cached_top_hi_cols: Array[Color] = []
 var cached_bot_sh_cols: Array[Color] = []
 var cached_pit_cols: Array[Color] = []
@@ -76,7 +77,13 @@ var auto_x_enabled: bool = false
 var haptics_enabled: bool = true
 var is_solved: bool = false
 var is_input_locked: bool = false
-var active_guide_axis: int = -1
+var rotation_step: int = 0
+var board_angle: float = 0.0
+var board_anim_from: float = 0.0
+var board_target_angle: float = 0.0
+var board_anim_t: float = 1.0
+var board_anim_duration: float = 0.26
+var _is_rotating: bool = false
 var memo_mode: bool = false
 var memo_cells: Array[bool] = []
 var memo_afterimage_cells: Array[int] = []
@@ -221,44 +228,107 @@ func set_memo_mode(enabled: bool) -> void:
 	self._mark_all_dirty()
 
 
-func toggle_guide_axis(axis_idx: int) -> int:
-	if self.active_guide_axis == axis_idx:
-		self.active_guide_axis = -1
+func rotate_board_step(delta_steps: int) -> int:
+	if self.is_solved or self.is_input_locked or self.coords.is_empty() or delta_steps == 0:
+		return self.rotation_step
+	self._cancel_active_pointer()
+	self.rotation_step = ((self.rotation_step + delta_steps) % 6 + 6) % 6
+	self.board_anim_from = self.board_angle
+	self.board_target_angle += float(delta_steps) * (PI / 3.0)
+	self._start_rotation_anim()
+	var pitch: float = 0.95 if delta_steps < 0 else 1.05
+	self.sfx_pitched_requested.emit("ui_click", pitch)
+	self.board_rotation_changed.emit(self.rotation_step)
+	self._mark_all_dirty()
+	return self.rotation_step
+
+
+func reset_board_rotation() -> int:
+	if self.is_solved or self.is_input_locked or self.coords.is_empty():
+		return self.rotation_step
+	if self.rotation_step == 0 and not self._is_rotating and absf(self.board_angle) < 0.0005:
+		return self.rotation_step
+	self._cancel_active_pointer()
+	self.rotation_step = 0
+	self.board_anim_from = self.board_angle
+	self.board_target_angle = round(self.board_angle / TAU) * TAU
+	self._start_rotation_anim()
+	self.sfx_pitched_requested.emit("ui_click", 1.00)
+	self.board_rotation_changed.emit(self.rotation_step)
+	self._mark_all_dirty()
+	return self.rotation_step
+
+
+func _cancel_active_pointer() -> void:
+	self.pointer_down = false
+	self.is_dragging = false
+	self.active_cell = -1
+	self.press_elapsed = 0.0
+	self.long_press_triggered = false
+
+
+func _start_rotation_anim() -> void:
+	var angle_diff: float = absf(self.board_target_angle - self.board_anim_from)
+	if angle_diff <= 0.0005:
+		self.board_angle = float(self.rotation_step) * (PI / 3.0)
+		self.board_target_angle = self.board_angle
+		self.board_anim_t = 1.0
+		self._is_rotating = false
+		self._update_rotated_centers()
+		return
+	if angle_diff > PI * 0.85:
+		self.board_anim_duration = ROTATE_DURATION_180
+	elif angle_diff > PI * 0.5:
+		self.board_anim_duration = ROTATE_DURATION_120
 	else:
-		self.active_guide_axis = axis_idx
-	self.sfx_requested.emit("ui_click", 0.04)
-	self.guide_axis_changed.emit(self.active_guide_axis)
-	self._mark_terrain_dirty()
-	return self.active_guide_axis
+		self.board_anim_duration = ROTATE_DURATION_60
+	self.board_anim_t = 0.0
+	self._is_rotating = true
 
 
-static func draw_guide_arrow_icon(ctrl: Control, axis_idx: int, is_active: bool) -> void:
+static func draw_tilt_arrow_icon(ctrl: Control, axis_idx: int, is_active: bool) -> void:
 	var c: Vector2 = ctrl.size * 0.5
 	var col: Color = Color.WHITE if is_active else GUIDE_ICON_DARK
-	var dir: Vector2 = Vector2(1.0, 0.0)
-	if axis_idx == 0:
-		dir = Vector2(0.5, 0.8660254).normalized()
-	elif axis_idx == 1:
-		dir = Vector2(-0.5, 0.8660254).normalized()
-	else:
-		dir = Vector2(1.0, 0.0)
-	var perp: Vector2 = Vector2(-dir.y, dir.x)
-	var half_len: float = 9.5
-	var p_start: Vector2 = c - dir * half_len
-	var p_end: Vector2 = c + dir * half_len
-	ctrl.draw_line(p_start, p_end, col, 2.6, true)
-	var head_len: float = 5.4
-	var wing: float = 4.4
-	ctrl.draw_line(p_end, p_end - dir * head_len + perp * wing, col, 2.4, true)
-	ctrl.draw_line(p_end, p_end - dir * head_len - perp * wing, col, 2.4, true)
+	var w: float = 2.6
+	var cap_r: float = w * 0.48
 	if axis_idx == 2:
-		ctrl.draw_line(p_start, p_start + dir * head_len + perp * wing, col, 2.4, true)
-		ctrl.draw_line(p_start, p_start + dir * head_len - perp * wing, col, 2.4, true)
-	var rail_col: Color = Color(col.r, col.g, col.b, 0.45)
-	var rail_off: float = 7.2
-	var rail_half: float = 6.2
-	ctrl.draw_line(c + perp * rail_off - dir * rail_half, c + perp * rail_off + dir * rail_half, rail_col, 1.6, true)
-	ctrl.draw_line(c - perp * rail_off - dir * rail_half, c - perp * rail_off + dir * rail_half, rail_col, 1.6, true)
+		var hex_r: float = 9.6
+		var pts: PackedVector2Array = PackedVector2Array()
+		pts.resize(7)
+		for k in range(0, 6):
+			pts[k] = c + UNIT_HEX[k] * hex_r
+		pts[6] = pts[0]
+		ctrl.draw_polyline(pts, col, 2.3, true)
+		var bar_col: Color = Color(col.r, col.g, col.b, 0.78)
+		var bl: Vector2 = c + Vector2(-4.4, 0.0)
+		var br: Vector2 = c + Vector2(4.4, 0.0)
+		ctrl.draw_line(bl, br, bar_col, 2.2, true)
+		ctrl.draw_circle(bl, 1.05, bar_col)
+		ctrl.draw_circle(br, 1.05, bar_col)
+		return
+	var is_cw: bool = axis_idx == 1
+	var r: float = 10.5
+	var arc_c: Vector2 = c + Vector2(-2.2 if is_cw else 2.2, 4.2)
+	var start_a: float = -PI * 0.72 if is_cw else -PI * 0.28
+	var end_a: float = PI * 0.08 if is_cw else -PI * 1.08
+	if is_cw:
+		ctrl.draw_arc(arc_c, r, start_a, end_a, 22, col, w, true)
+	else:
+		ctrl.draw_arc(arc_c, r, end_a, start_a, 22, col, w, true)
+	var p_start: Vector2 = arc_c + Vector2(cos(start_a) * r, sin(start_a) * r)
+	var tip: Vector2 = arc_c + Vector2(cos(end_a) * r, sin(end_a) * r)
+	ctrl.draw_circle(p_start, cap_r, col)
+	ctrl.draw_circle(tip, cap_r, col)
+	var tang: Vector2 = Vector2(-sin(end_a), cos(end_a)).normalized() if is_cw else Vector2(sin(end_a), -cos(end_a)).normalized()
+	var perp: Vector2 = Vector2(-tang.y, tang.x)
+	var head_len: float = 5.6
+	var wing: float = 4.6
+	var w1: Vector2 = tip - tang * head_len + perp * wing
+	var w2: Vector2 = tip - tang * head_len - perp * wing
+	ctrl.draw_line(tip, w1, col, w, true)
+	ctrl.draw_line(tip, w2, col, w, true)
+	ctrl.draw_circle(w1, cap_r, col)
+	ctrl.draw_circle(w2, cap_r, col)
 
 
 func setup_board(puzzle: Dictionary) -> void:
@@ -310,7 +380,13 @@ func setup_board(puzzle: Dictionary) -> void:
 	self.board_flash_alpha = 0.0
 	self.wrong_flash_cell = -1
 	self.wrong_flash_timer = 0.0
-	self.active_guide_axis = -1
+	self.rotation_step = 0
+	self.board_angle = 0.0
+	self.board_anim_from = 0.0
+	self.board_target_angle = 0.0
+	self.board_anim_t = 1.0
+	self.board_anim_duration = ROTATE_DURATION_60
+	self._is_rotating = false
 	self.is_solved = false
 	self.is_input_locked = false
 	self.pointer_down = false
@@ -318,7 +394,7 @@ func setup_board(puzzle: Dictionary) -> void:
 	self.stroke_combo_idx = 0
 	self.win_wave_time = -1.0
 	self._rebuild_geometry_cache()
-	self.guide_axis_changed.emit(self.active_guide_axis)
+	self.board_rotation_changed.emit(self.rotation_step)
 	self.memo_mode_changed.emit(false)
 	self._emit_region_status()
 	self._mark_all_dirty()
@@ -347,6 +423,19 @@ func _process(delta: float) -> void:
 	var need_terrain: bool = false
 	var need_dynamic: bool = false
 	self.pulse_time += delta
+	if self._is_rotating:
+		self.board_anim_t = minf(1.0, self.board_anim_t + delta / maxf(0.05, self.board_anim_duration))
+		var inv: float = 1.0 - self.board_anim_t
+		var ease: float = 1.0 - inv * inv * inv
+		self.board_angle = lerpf(self.board_anim_from, self.board_target_angle, ease)
+		if self.board_anim_t >= 1.0:
+			var canonical: float = float(self.rotation_step) * (PI / 3.0)
+			self.board_angle = canonical
+			self.board_target_angle = canonical
+			self._is_rotating = false
+		self._update_rotated_centers()
+		need_terrain = true
+		need_dynamic = true
 	if self._has_any_mole() or self._has_any_conflict():
 		need_dynamic = true
 	if self.wrong_flash_timer > 0.0:
@@ -445,6 +534,8 @@ func _process(delta: float) -> void:
 
 func _gui_input(event: InputEvent) -> void:
 	if self.is_solved or self.is_input_locked or self.coords.is_empty():
+		return
+	if self._is_rotating and absf(self.board_angle - self.board_target_angle) > 0.04:
 		return
 	if event is InputEventMouseButton:
 		var mb: InputEventMouseButton = event
@@ -797,7 +888,7 @@ func _vibrate(ms: int, amplitude: int = -1) -> void:
 func _rebuild_geometry_cache() -> void:
 	if self.coords.is_empty():
 		return
-	var pad: float = 6.0
+	var pad: float = 8.0
 	var avail_w: float = maxf(10.0, self.size.x - pad * 2.0)
 	var avail_h: float = maxf(10.0, self.size.y - pad * 2.0)
 	var d: float = float(2 * self.hex_radius + 1)
@@ -810,56 +901,44 @@ func _rebuild_geometry_cache() -> void:
 	var bevel_rad: float = h * 0.88
 	var memo_ring_rad: float = h * 0.87
 	var m: int = self.coords.size()
+	self.cached_local_centers.resize(m)
 	self.cached_centers.resize(m)
 	self.cached_fill_polys.clear()
-	self.cached_bevel_top.clear()
-	self.cached_bevel_bot.clear()
+	self.cached_bevel_verts.clear()
 	self.cached_lip_polys.clear()
 	self.cached_memo_ring_polys.clear()
 	self.cached_lip_rids = PackedInt32Array()
 	var inner_edges: PackedVector2Array = PackedVector2Array()
 	var region_edges: PackedVector2Array = PackedVector2Array()
 	var outer_edges: PackedVector2Array = PackedVector2Array()
-	var rail_q: PackedVector2Array = PackedVector2Array()
-	var rail_s: PackedVector2Array = PackedVector2Array()
-	var rail_r: PackedVector2Array = PackedVector2Array()
 	for i in range(0, m):
 		var v: Vector2i = self.coords[i]
-		var cx: float = self.cached_origin.x + h * SQRT3 * (float(v.x) + float(v.y) * 0.5)
-		var cy: float = self.cached_origin.y + h * 1.5 * float(v.y)
-		var center: Vector2 = Vector2(cx, cy)
-		self.cached_centers[i] = center
+		var lx: float = h * SQRT3 * (float(v.x) + float(v.y) * 0.5)
+		var ly: float = h * 1.5 * float(v.y)
+		var local_center: Vector2 = Vector2(lx, ly)
+		self.cached_local_centers[i] = local_center
 		var fp: PackedVector2Array = PackedVector2Array()
 		fp.resize(6)
 		for k in range(0, 6):
-			fp[k] = center + UNIT_HEX[k] * fill_rad
+			fp[k] = local_center + UNIT_HEX[k] * fill_rad
 		self.cached_fill_polys.append(fp)
 		var mr: PackedVector2Array = PackedVector2Array()
 		mr.resize(7)
 		for k in range(0, 6):
-			mr[k] = center + UNIT_HEX[k] * memo_ring_rad
+			mr[k] = local_center + UNIT_HEX[k] * memo_ring_rad
 		mr[6] = mr[0]
 		self.cached_memo_ring_polys.append(mr)
-		var bt: PackedVector2Array = PackedVector2Array([center + UNIT_HEX[3] * bevel_rad, center + UNIT_HEX[4] * bevel_rad, center + UNIT_HEX[5] * bevel_rad, center + UNIT_HEX[0] * bevel_rad])
-		self.cached_bevel_top.append(bt)
-		var bb: PackedVector2Array = PackedVector2Array([center + UNIT_HEX[0] * bevel_rad, center + UNIT_HEX[1] * bevel_rad, center + UNIT_HEX[2] * bevel_rad, center + UNIT_HEX[3] * bevel_rad])
-		self.cached_bevel_bot.append(bb)
-		var has_br: bool = self.coord_to_id.has(v + HEX_DIRS[1])
-		var has_bl: bool = self.coord_to_id.has(v + HEX_DIRS[2])
-		if not has_br or not has_bl:
-			var lp: PackedVector2Array = PackedVector2Array()
-			lp.resize(6)
-			var lip_c: Vector2 = center + Vector2(0.0, 4.0)
-			for k in range(0, 6):
-				lp[k] = lip_c + UNIT_HEX[k] * fill_rad
-			self.cached_lip_polys.append(lp)
-			self.cached_lip_rids.append(int(self.regions[i]))
+		var bv: PackedVector2Array = PackedVector2Array()
+		bv.resize(6)
+		for k in range(0, 6):
+			bv[k] = local_center + UNIT_HEX[k] * bevel_rad
+		self.cached_bevel_verts.append(bv)
+		var is_perimeter: bool = false
 		var rid: int = int(self.regions[i])
-		var s: int = -int(v.x) - int(v.y)
 		for dir_idx in range(0, 6):
 			var nv: Vector2i = v + HEX_DIRS[dir_idx]
-			var p1: Vector2 = center + UNIT_HEX[dir_idx] * h
-			var p2: Vector2 = center + UNIT_HEX[(dir_idx + 1) % 6] * h
+			var p1: Vector2 = local_center + UNIT_HEX[dir_idx] * h
+			var p2: Vector2 = local_center + UNIT_HEX[(dir_idx + 1) % 6] * h
 			if self.coord_to_id.has(nv):
 				var nid: int = int(self.coord_to_id[nv])
 				if nid > i:
@@ -869,29 +948,30 @@ func _rebuild_geometry_cache() -> void:
 					else:
 						region_edges.append(p1)
 						region_edges.append(p2)
-					var ns: int = -int(nv.x) - int(nv.y)
-					if nv.x != v.x:
-						rail_q.append(p1)
-						rail_q.append(p2)
-					if ns != s:
-						rail_s.append(p1)
-						rail_s.append(p2)
-					if nv.y != v.y:
-						rail_r.append(p1)
-						rail_r.append(p2)
 			else:
+				is_perimeter = true
 				outer_edges.append(p1)
 				outer_edges.append(p2)
-				rail_q.append(p1)
-				rail_q.append(p2)
-				rail_s.append(p1)
-				rail_s.append(p2)
-				rail_r.append(p1)
-				rail_r.append(p2)
+		if is_perimeter:
+			self.cached_lip_polys.append(fp)
+			self.cached_lip_rids.append(rid)
 	self.cached_inner_edges = inner_edges
 	self.cached_region_edges = region_edges
 	self.cached_outer_edges = outer_edges
-	self.cached_axis_rails = [rail_q, rail_s, rail_r]
+	self._update_rotated_centers()
+
+
+func _update_rotated_centers() -> void:
+	var m: int = self.cached_local_centers.size()
+	if self.cached_centers.size() != m:
+		self.cached_centers.resize(m)
+	var ca: float = cos(self.board_angle)
+	var sa: float = sin(self.board_angle)
+	var ox: float = self.cached_origin.x
+	var oy: float = self.cached_origin.y
+	for i in range(0, m):
+		var lc: Vector2 = self.cached_local_centers[i]
+		self.cached_centers[i] = Vector2(ox + lc.x * ca - lc.y * sa, oy + lc.x * sa + lc.y * ca)
 
 
 func _cell_center(cid: int) -> Vector2:
@@ -899,7 +979,8 @@ func _cell_center(cid: int) -> Vector2:
 		return self.cached_centers[cid]
 	var h: float = self.cached_hex_size
 	var v: Vector2i = self.coords[cid]
-	return self.cached_origin + Vector2(h * SQRT3 * (float(v.x) + float(v.y) * 0.5), h * 1.5 * float(v.y))
+	var local: Vector2 = Vector2(h * SQRT3 * (float(v.x) + float(v.y) * 0.5), h * 1.5 * float(v.y))
+	return self.cached_origin + local.rotated(self.board_angle)
 
 
 func _pos_to_cell(pos: Vector2, tighten_for_drag: bool) -> int:
@@ -908,7 +989,7 @@ func _pos_to_cell(pos: Vector2, tighten_for_drag: bool) -> int:
 	var h: float = self.cached_hex_size
 	if h <= 0.1:
 		return -1
-	var local: Vector2 = pos - self.cached_origin
+	var local: Vector2 = (pos - self.cached_origin).rotated(-self.board_angle)
 	var fq: float = (SQRT3 / 3.0 * local.x - 1.0 / 3.0 * local.y) / h
 	var fr: float = 2.0 / 3.0 * local.y / h
 	var fs: float = -fq - fr
@@ -935,6 +1016,7 @@ func _pos_to_cell(pos: Vector2, tighten_for_drag: bool) -> int:
 
 func _spawn_correct_ripple(cid: int, rid: int) -> void:
 	self.ripples.append({
+		"cid": cid,
 		"center": self._cell_center(cid),
 		"color": PALETTE[rid % PALETTE.size()],
 		"t": 0.0,
@@ -1038,15 +1120,56 @@ func _draw_terrain(c: Control) -> void:
 	var bevel_w: float = maxf(2.4, h * 0.13)
 	var pit_top_shadow: Color = Color(0.18, 0.12, 0.08, 0.30)
 	var pit_bot_light: Color = Color(1.0, 1.0, 1.0, 0.26)
-	var lane_light_tint: Color = Color(1.0, 1.0, 1.0, 0.30)
-	var lane_dim_tint: Color = Color(0.20, 0.14, 0.10, 0.08)
+	var light_dir: Vector2 = Vector2(-0.32, -0.947)
+	var edge_is_hi: Array[bool] = []
+	var edge_strength: Array[float] = []
+	for e in range(0, 6):
+		var n_world: Vector2 = EDGE_NORMALS[e].rotated(self.board_angle)
+		var dot: float = n_world.dot(light_dir)
+		edge_is_hi.append(dot >= 0.0)
+		edge_strength.append(clampf(absf(dot) * 3.2, 0.0, 1.0))
+	c.draw_set_transform(self.cached_origin + Vector2(0.0, 4.0), self.board_angle, Vector2.ONE)
 	for li in range(0, self.cached_lip_polys.size()):
 		var lrid: int = int(self.cached_lip_rids[li]) % PALETTE.size()
 		var lip_col: Color = self.cached_dim_lip_cols[lrid] if self.memo_mode else self.cached_lip_cols[lrid]
 		c.draw_colored_polygon(self.cached_lip_polys[li], lip_col)
-	var memo_ring_w: float = maxf(2.4, h * 0.11)
-	var memo_inner_glow: Color = Color(1.0, 1.0, 1.0, 0.14)
-	var memo_ring_col: Color = Color(1.0, 1.0, 1.0, 0.94)
+	c.draw_set_transform(self.cached_origin, self.board_angle, Vector2.ONE)
+	var memo_hi_cells: Array[int] = []
+	for i in range(0, self.coords.size()):
+		var rid: int = int(self.regions[i]) % PALETTE.size()
+		var st: CellState.Type = self.states[i]
+		var is_trampled: bool = st == CellState.CROSS and float(self.cell_reveal_delay[i]) <= 0.0
+		var is_rock: bool = st == CellState.WRONG_CROSS
+		var is_memo_hi: bool = self.memo_mode and st == CellState.EMPTY and i < self.memo_cells.size() and bool(self.memo_cells[i])
+		var use_dim: bool = self.memo_mode and not is_memo_hi
+		if is_memo_hi:
+			memo_hi_cells.append(i)
+		var bv: PackedVector2Array = self.cached_bevel_verts[i]
+		if is_trampled or is_rock:
+			var pit_col: Color = self.cached_dim_pit_cols[rid] if is_trampled else self.cached_dim_rock_pit_cols[rid] if use_dim else self.cached_pit_cols[rid] if is_trampled else self.cached_rock_pit_cols[rid]
+			c.draw_colored_polygon(self.cached_fill_polys[i], pit_col)
+			for e in range(0, 6):
+				var str: float = float(edge_strength[e])
+				if str <= 0.02:
+					continue
+				if bool(edge_is_hi[e]):
+					c.draw_line(bv[e], bv[(e + 1) % 6], Color(pit_top_shadow.r, pit_top_shadow.g, pit_top_shadow.b, pit_top_shadow.a * str), bevel_w * 1.15, true)
+				else:
+					c.draw_line(bv[e], bv[(e + 1) % 6], Color(pit_bot_light.r, pit_bot_light.g, pit_bot_light.b, pit_bot_light.a * str), 1.6, true)
+		else:
+			var fill_col: Color = self.cached_dim_fill_cols[rid] if use_dim else PALETTE[rid]
+			var top_hi_col: Color = self.cached_dim_top_hi_cols[rid] if use_dim else self.cached_top_hi_cols[rid]
+			var bot_sh_col: Color = self.cached_dim_bot_sh_cols[rid] if use_dim else self.cached_bot_sh_cols[rid]
+			c.draw_colored_polygon(self.cached_fill_polys[i], fill_col)
+			for e in range(0, 6):
+				var str: float = float(edge_strength[e])
+				if str <= 0.02:
+					continue
+				if bool(edge_is_hi[e]):
+					c.draw_line(bv[e], bv[(e + 1) % 6], Color(top_hi_col.r, top_hi_col.g, top_hi_col.b, top_hi_col.a * str), bevel_w, true)
+				else:
+					c.draw_line(bv[e], bv[(e + 1) % 6], Color(bot_sh_col.r, bot_sh_col.g, bot_sh_col.b, bot_sh_col.a * str), bevel_w, true)
+	c.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	for i in range(0, self.coords.size()):
 		var center: Vector2 = self.cached_centers[i]
 		var rid: int = int(self.regions[i]) % PALETTE.size()
@@ -1056,25 +1179,6 @@ func _draw_terrain(c: Control) -> void:
 		var is_rock: bool = st == CellState.WRONG_CROSS
 		var is_memo_hi: bool = self.memo_mode and st == CellState.EMPTY and i < self.memo_cells.size() and bool(self.memo_cells[i])
 		var use_dim: bool = self.memo_mode and not is_memo_hi
-		if is_trampled or is_rock:
-			var pit_col: Color = self.cached_dim_pit_cols[rid] if is_trampled else self.cached_dim_rock_pit_cols[rid] if use_dim else self.cached_pit_cols[rid] if is_trampled else self.cached_rock_pit_cols[rid]
-			c.draw_colored_polygon(self.cached_fill_polys[i], pit_col)
-			c.draw_polyline(self.cached_bevel_top[i], pit_top_shadow, bevel_w * 1.15, true)
-			c.draw_polyline(self.cached_bevel_bot[i], pit_bot_light, 1.6, true)
-		else:
-			var fill_col: Color = self.cached_dim_fill_cols[rid] if use_dim else PALETTE[rid]
-			var top_hi_col: Color = self.cached_dim_top_hi_cols[rid] if use_dim else self.cached_top_hi_cols[rid]
-			var bot_sh_col: Color = self.cached_dim_bot_sh_cols[rid] if use_dim else self.cached_bot_sh_cols[rid]
-			c.draw_colored_polygon(self.cached_fill_polys[i], fill_col)
-			c.draw_polyline(self.cached_bevel_top[i], top_hi_col, bevel_w, true)
-			c.draw_polyline(self.cached_bevel_bot[i], bot_sh_col, bevel_w, true)
-		if self.active_guide_axis >= 0:
-			var v: Vector2i = self.coords[i]
-			var lane_val: int = int(v.x) if self.active_guide_axis == 0 else -int(v.x) - int(v.y) if self.active_guide_axis == 1 else int(v.y)
-			if (lane_val + 100) % 2 == 0:
-				c.draw_colored_polygon(self.cached_fill_polys[i], lane_light_tint)
-			else:
-				c.draw_colored_polygon(self.cached_fill_polys[i], lane_dim_tint)
 		if is_rock:
 			if self.wrong_flash_cell != i or self.wrong_flash_timer <= 0.0:
 				self._draw_buried_rock(c, center, tile_diam * 0.28 * sc)
@@ -1082,15 +1186,23 @@ func _draw_terrain(c: Control) -> void:
 			self._draw_trampled_grass(c, center, tile_diam * 0.29 * sc, rid, i, use_dim)
 		elif st == CellState.EMPTY:
 			self._draw_meadow_grass(c, center, tile_diam * 0.28 * sc, rid, i, use_dim)
-		if is_memo_hi and i < self.cached_memo_ring_polys.size():
-			c.draw_colored_polygon(self.cached_fill_polys[i], memo_inner_glow)
-			c.draw_polyline(self.cached_memo_ring_polys[i], memo_ring_col, memo_ring_w, true)
+	c.draw_set_transform(self.cached_origin, self.board_angle, Vector2.ONE)
+	if not memo_hi_cells.is_empty():
+		var memo_ring_w: float = maxf(2.4, h * 0.11)
+		var memo_inner_glow: Color = Color(1.0, 1.0, 1.0, 0.14)
+		var memo_ring_col: Color = Color(1.0, 1.0, 1.0, 0.94)
+		for mcid_var: int in memo_hi_cells:
+			var mcid: int = int(mcid_var)
+			if mcid < self.cached_memo_ring_polys.size():
+				c.draw_colored_polygon(self.cached_fill_polys[mcid], memo_inner_glow)
+				c.draw_polyline(self.cached_memo_ring_polys[mcid], memo_ring_col, memo_ring_w, true)
 	if not self.cached_inner_edges.is_empty():
 		c.draw_multiline(self.cached_inner_edges, Color(1.0, 1.0, 1.0, 0.36), 1.2, true)
 	if not self.cached_region_edges.is_empty():
 		c.draw_multiline(self.cached_region_edges, Color("#7A5D4D"), 2.6, true)
 	if not self.cached_outer_edges.is_empty():
 		c.draw_multiline(self.cached_outer_edges, Color("#8A6D5C"), 2.8, true)
+	c.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
 func _draw_meadow_grass(c: Control, center: Vector2, rad: float, rid: int, seed_id: int, dimmed: bool = false) -> void:
@@ -1203,14 +1315,17 @@ func _draw_dynamic(c: Control) -> void:
 		charging_cid = self.active_cell
 		charge_progress = clampf((self.press_elapsed - LONG_PRESS_VISUAL_START) / (LONG_PRESS_DURATION - LONG_PRESS_VISUAL_START), 0.0, 1.0)
 	var charging_non_mole_cid: int = charging_cid if charging_cid >= 0 and self.states[charging_cid] != CellState.MOLE else -1
-	for i in range(0, self.coords.size()):
-		if self.conflicts[i]:
-			var alpha: float = 0.25 + 0.22 * sin(self.pulse_time * 7.0)
-			var poly: PackedVector2Array = self.cached_fill_polys[i]
-			c.draw_colored_polygon(poly, Color(ERROR_COLOR.r, ERROR_COLOR.g, ERROR_COLOR.b, alpha * 0.52))
-			var ring: PackedVector2Array = poly.duplicate()
-			ring.append(poly[0])
-			c.draw_polyline(ring, Color(ERROR_COLOR.r, ERROR_COLOR.g, ERROR_COLOR.b, 0.92), 3.0, true)
+	if self._has_any_conflict():
+		c.draw_set_transform(self.cached_origin, self.board_angle, Vector2.ONE)
+		for i in range(0, self.coords.size()):
+			if self.conflicts[i]:
+				var alpha: float = 0.25 + 0.22 * sin(self.pulse_time * 7.0)
+				var poly: PackedVector2Array = self.cached_fill_polys[i]
+				c.draw_colored_polygon(poly, Color(ERROR_COLOR.r, ERROR_COLOR.g, ERROR_COLOR.b, alpha * 0.52))
+				var ring: PackedVector2Array = poly.duplicate()
+				ring.append(poly[0])
+				c.draw_polyline(ring, Color(ERROR_COLOR.r, ERROR_COLOR.g, ERROR_COLOR.b, 0.92), 3.0, true)
+		c.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	for i in range(0, self.coords.size()):
 		if self.states[i] != CellState.MOLE:
 			continue
@@ -1221,8 +1336,8 @@ func _draw_dynamic(c: Control) -> void:
 		var tex: Texture2D = self.tex_mole_panic if self.conflicts[i] or reacts_to_charge else self.tex_mole_happy
 		var jump_y: float = 0.0
 		if self.win_wave_time >= 0.0:
-			var v: Vector2i = self.coords[i]
-			var wave_phase: float = self.win_wave_time * 7.5 - float(int(v.x) + self.hex_radius) * 0.42 - float(int(v.y) + self.hex_radius) * 0.22
+			var norm_x: float = (center.x - (self.cached_origin.x - tile_diam * float(self.hex_radius))) / maxf(1.0, tile_diam)
+			var wave_phase: float = self.win_wave_time * 7.5 - norm_x * 0.42
 			if wave_phase > 0.0 and wave_phase < PI:
 				jump_y = -sin(wave_phase) * tile_diam * 0.26
 		var phase: float = self.pulse_time * 2.6 + float(i) * 1.37
@@ -1260,11 +1375,13 @@ func _draw_dynamic(c: Control) -> void:
 		var ring_w: float = maxf(2.4, h * 0.11)
 		var ghost_fill: Color = Color(1.0, 1.0, 1.0, 0.22 * ease)
 		var ghost_ring: Color = Color(1.0, 1.0, 1.0, 0.90 * ease)
+		c.draw_set_transform(self.cached_origin, self.board_angle, Vector2.ONE)
 		for cid_var: int in self.memo_afterimage_cells:
 			var cid: int = int(cid_var)
 			if cid >= 0 and cid < self.cached_fill_polys.size() and cid < self.cached_memo_ring_polys.size():
 				c.draw_colored_polygon(self.cached_fill_polys[cid], ghost_fill)
 				c.draw_polyline(self.cached_memo_ring_polys[cid], ghost_ring, ring_w, true)
+		c.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	if self.wrong_flash_cell >= 0 and self.wrong_flash_timer > 0.0:
 		var wc: Vector2 = self.cached_centers[self.wrong_flash_cell]
 		var w_shake: Vector2 = Vector2(sin(self.pulse_time * 65.0) * 4.5, 0.0)
@@ -1310,6 +1427,8 @@ func _draw_dynamic(c: Control) -> void:
 		var rp_col: Color = rp["color"]
 		var col: Color = rp_col.lightened(0.25)
 		col.a = alpha
-		c.draw_arc(rp["center"], cur_r, 0.0, TAU, 40, col, 6.0 * (1.0 - prog * 0.5), true)
+		var rp_cid: int = int(rp.get("cid", -1))
+		var rp_center: Vector2 = self.cached_centers[rp_cid] if rp_cid >= 0 and rp_cid < self.cached_centers.size() else rp["center"]
+		c.draw_arc(rp_center, cur_r, 0.0, TAU, 40, col, 6.0 * (1.0 - prog * 0.5), true)
 		var white_ring: Color = Color(1.0, 1.0, 1.0, alpha * 0.9)
-		c.draw_arc(rp["center"], cur_r * 0.85, 0.0, TAU, 40, white_ring, 3.0, true)
+		c.draw_arc(rp_center, cur_r * 0.85, 0.0, TAU, 40, white_ring, 3.0, true)

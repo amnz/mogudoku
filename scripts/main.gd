@@ -11,7 +11,7 @@ const ACCENT_GREEN: Color = Color("#62B078")
 const ACCENT_ORANGE: Color = Color("#E5935A")
 const ACCENT_RED: Color = Color("#E55353")
 const ACCENT_SOFT: Color = Color("#F0E6DA")
-const MOLE_QUOTES: Array[String] = ["3方向の直線に1匹ずつ\nモグラがかくれているよ！", "盤面の上のガイドボタンを\n押すと列が見やすいよ！", "草をなぞると一気に\nふみつぶせて気持ちいいよ！", "ここだ！ってマスを長押しで\nぼくを引っこ抜いてね！", "ハニカム草原はぽかぽかで\nおひるね日和だなぁ〜"]
+const MOLE_QUOTES: Array[String] = ["3方向の直線に1匹ずつ\nモグラがかくれているよ！", "盤面の上の回転ボタンで\n傾けると列が見やすいよ！", "草をなぞると一気に\nふみつぶせて気持ちいいよ！", "ここだ！ってマスを長押しで\nぼくを引っこ抜いてね！", "ハニカム草原はぽかぽかで\nおひるね日和だなぁ〜"]
 
 var stats: StatsManager = null
 var sfx: SoundManager = null
@@ -96,8 +96,8 @@ var cal_detail_medal_lbl: Label = null
 var cal_detail_home_btn: Button = null
 var cal_detail_play_btn: Button = null
 var hex_board_view: HexBoardView = null
-var hex_guide_btns: Array[Button] = []
-var hex_guide_icons: Array[Control] = []
+var hex_tilt_btns: Array[Button] = []
+var hex_tilt_icons: Array[Control] = []
 var memo_btn: Button = null
 var memo_icon: Control = null
 var board_card: PanelContainer = null
@@ -1687,13 +1687,13 @@ func _build_game_view() -> void:
 	guide_hbox.add_theme_constant_override("separation", 12)
 	guide_bar.add_child(guide_hbox)
 	var guide_lbl: Label = Label.new()
-	guide_lbl.text = "ガイド"
+	guide_lbl.text = "回転"
 	guide_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	guide_lbl.add_theme_font_size_override("font_size", 13)
 	guide_lbl.add_theme_color_override("font_color", TEXT_MUTED)
 	guide_hbox.add_child(guide_lbl)
-	self.hex_guide_btns.clear()
-	self.hex_guide_icons.clear()
+	self.hex_tilt_btns.clear()
+	self.hex_tilt_icons.clear()
 	var axis_order: Array[int] = [0, 2, 1]
 	for ax_idx_var: int in axis_order:
 		var ax_idx: int = int(ax_idx_var)
@@ -1703,17 +1703,22 @@ func _build_game_view() -> void:
 		var captured_ax: int = ax_idx
 		gbtn.pressed.connect(func() -> void:
 			if self.hex_board_view != null:
-				self.hex_board_view.toggle_guide_axis(captured_ax))
+				if captured_ax == 0:
+					self.hex_board_view.rotate_board_step(-1)
+				elif captured_ax == 1:
+					self.hex_board_view.rotate_board_step(1)
+				else:
+					self.hex_board_view.reset_board_rotation())
 		guide_hbox.add_child(gbtn)
-		self.hex_guide_btns.append(gbtn)
+		self.hex_tilt_btns.append(gbtn)
 		var icon: Control = Control.new()
 		icon.set_anchors_preset(Control.PRESET_FULL_RECT)
 		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		icon.draw.connect(func() -> void:
-			var is_on: bool = self.hex_board_view != null and self.hex_board_view.active_guide_axis == captured_ax
-			HexBoardView.draw_guide_arrow_icon(icon, captured_ax, is_on))
+			var is_on: bool = captured_ax == 2 and self.hex_board_view != null and self.hex_board_view.rotation_step == 0
+			HexBoardView.draw_tilt_arrow_icon(icon, captured_ax, is_on))
 		gbtn.add_child(icon)
-		self.hex_guide_icons.append(icon)
+		self.hex_tilt_icons.append(icon)
 	var memo_sep_wrap: CenterContainer = CenterContainer.new()
 	guide_hbox.add_child(memo_sep_wrap)
 	var memo_sep: ColorRect = ColorRect.new()
@@ -1745,14 +1750,14 @@ func _build_game_view() -> void:
 	self.hex_board_view.mistake_occurred.connect(self._on_mistake_occurred)
 	self.hex_board_view.correct_mole_placed.connect(self._on_correct_mole_placed)
 	self.hex_board_view.puzzle_solved.connect(self._on_puzzle_solved)
-	self.hex_board_view.guide_axis_changed.connect(self._on_hex_guide_axis_changed)
+	self.hex_board_view.board_rotation_changed.connect(self._on_hex_board_rotation_changed)
 	self.hex_board_view.memo_mode_changed.connect(self._on_memo_mode_changed)
 	self.hex_board_view.sfx_requested.connect(func(sfx_name: String, jitter: float) -> void:
 		self.sfx.play(sfx_name, jitter))
 	self.hex_board_view.sfx_pitched_requested.connect(func(sfx_name: String, pitch: float) -> void:
 		self.sfx.play_pitched(sfx_name, pitch))
 	self.board_card.add_child(self.hex_board_view)
-	self._refresh_hex_guide_buttons(-1)
+	self._refresh_hex_rotation_buttons(0)
 	self.op_hint_lbl = Label.new()
 	self.op_hint_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	self.op_hint_lbl.add_theme_font_size_override("font_size", 12)
@@ -2031,20 +2036,20 @@ func _refresh_memo_ui(enabled: bool) -> void:
 			self.clear_x_icon.queue_redraw()
 
 
-func _on_hex_guide_axis_changed(axis_idx: int) -> void:
-	self._refresh_hex_guide_buttons(axis_idx)
+func _on_hex_board_rotation_changed(rotation_step: int) -> void:
+	self._refresh_hex_rotation_buttons(rotation_step)
 
 
-func _refresh_hex_guide_buttons(active_axis: int) -> void:
+func _refresh_hex_rotation_buttons(rotation_step: int) -> void:
 	var axis_order: Array[int] = [0, 2, 1]
-	var cnt: int = mini(self.hex_guide_btns.size(), axis_order.size())
+	var cnt: int = mini(self.hex_tilt_btns.size(), axis_order.size())
 	for i in range(0, cnt):
-		var is_on: bool = active_axis == int(axis_order[i])
+		var is_on: bool = int(axis_order[i]) == 2 and rotation_step == 0
 		var bg: Color = ACCENT_TEAL if is_on else CARD_COLOR
 		var border_col: Color = ACCENT_TEAL.darkened(0.15) if is_on else Color("#D9CEC2")
-		self._style_button(self.hex_guide_btns[i], bg, Color.WHITE if is_on else TEXT_DARK, 19, border_col, 2)
-		if i < self.hex_guide_icons.size():
-			self.hex_guide_icons[i].queue_redraw()
+		self._style_button(self.hex_tilt_btns[i], bg, Color.WHITE if is_on else TEXT_DARK, 19, border_col, 2)
+		if i < self.hex_tilt_icons.size():
+			self.hex_tilt_icons[i].queue_redraw()
 
 
 func _rebuild_indicators(n: int) -> void:
@@ -2295,7 +2300,7 @@ func _show_howto_modal() -> void:
 		"step": 1
 	}, {
 		"title": "② タップ / なぞりで「草をふむ」",
-		"desc": "モグラがいないマスは草をふんでマーク。\n盤面上のガイドボタンで3方向の列を確認できます。",
+		"desc": "モグラがいないマスは草をふんでマーク。\n盤面上の回転ボタンで傾けて列を確認できます。",
 		"step": 2
 	}, {
 		"title": "③ 長押しでモグラを引っこ抜く！",
