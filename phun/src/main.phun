@@ -2147,7 +2147,7 @@ class Main extends Control
         $mode_hbox->add_child($this->_make_icon_ctrl('hex_badge', self::ACCENT_TEAL, new Vector2(16, 16)));
 
         $this->mode_btn_lbl = new Label();
-        $this->mode_btn_lbl->text = '幅7 ▾';
+        $this->mode_btn_lbl->text = '幅7 ▼';
         $this->mode_btn_lbl->vertical_alignment = VERTICAL_ALIGNMENT_CENTER;
         $this->mode_btn_lbl->add_theme_font_size_override('font_size', 15);
         $this->mode_btn_lbl->add_theme_color_override('font_color', self::TEXT_DARK);
@@ -2555,7 +2555,7 @@ class Main extends Control
         $this->current_mode = GameMode::FREE;
         $this->current_hex_radius = $radius;
         $this->stats->set_setting('last_hex_radius', $radius);
-        $this->mode_btn_lbl->text = sprintf('%s ▾', self::_hex_short($radius));
+        $this->mode_btn_lbl->text = sprintf('%s ▼', self::_hex_short($radius));
         $this->new_board_lbl->text = '新規';
         $this->_switch_screen(Screen::GAME, true);
         $this->_launch_hex_generation($radius, 0);

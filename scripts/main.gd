@@ -1610,7 +1610,7 @@ func _build_game_view() -> void:
 	mode_center.add_child(mode_hbox)
 	mode_hbox.add_child(self._make_icon_ctrl("hex_badge", ACCENT_TEAL, Vector2(16, 16)))
 	self.mode_btn_lbl = Label.new()
-	self.mode_btn_lbl.text = "幅7 ▾"
+	self.mode_btn_lbl.text = "幅7 ▼"
 	self.mode_btn_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	self.mode_btn_lbl.add_theme_font_size_override("font_size", 15)
 	self.mode_btn_lbl.add_theme_color_override("font_color", TEXT_DARK)
@@ -1920,7 +1920,7 @@ func _start_free_game(radius: int) -> void:
 	self.current_mode = GameMode.FREE
 	self.current_hex_radius = radius
 	self.stats.set_setting("last_hex_radius", radius)
-	self.mode_btn_lbl.text = "%s ▾" % [_hex_short(radius)]
+	self.mode_btn_lbl.text = "%s ▼" % [_hex_short(radius)]
 	self.new_board_lbl.text = "新規"
 	self._switch_screen(Screen.GAME, true)
 	self._launch_hex_generation(radius, 0)
