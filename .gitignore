@@ -23,6 +23,9 @@ Thumbs.db
 
 # 書き出した APK / AAB。
 /build/
+*.apk
+*.apk.idsig
+*.aab
 
 # Android ビルドテンプレート（プロジェクト > Android ビルドテンプレートをインストール で生成）。
 # 生成物で、いつでも作り直せる。AndroidManifest を手で足す運用に変えるなら外すこと
