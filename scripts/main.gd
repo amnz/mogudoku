@@ -27,6 +27,8 @@ var daily_launched_from_calendar: bool = false
 var elapsed_time: float = 0.0
 var timer_running: bool = false
 var mistakes_this_game: int = 0
+var autosave_elapsed_accum: float = 0.0
+var has_session_for_current_board: bool = false
 var is_generating: bool = false
 var gen_task_id: int = -1
 var gen_result: Dictionary = {}
@@ -64,6 +66,9 @@ var title_mole_base_y: float = 0.0
 var title_speech_lbl: Label = null
 var title_stage_pill_lbl: Label = null
 var title_streak_pill_lbl: Label = null
+var resume_banner_wrap: MarginContainer = null
+var resume_banner_btn: Button = null
+var resume_meta_lbl: Label = null
 var hex_cluster_picker: HexClusterPicker = null
 var stages_progress_lbl: Label = null
 var stages_scroll: ScrollContainer = null
@@ -170,6 +175,10 @@ func _process(delta: float) -> void:
 	if self.current_screen == Screen.GAME and self.timer_running and not self.is_generating:
 		self.elapsed_time += delta
 		self.timer_label.text = StatsManager.format_time(self.elapsed_time)
+		self.autosave_elapsed_accum += delta
+		if self.autosave_elapsed_accum >= 5.0:
+			self.autosave_elapsed_accum = 0.0
+			self._autosave_current_game()
 	if self.is_generating and self.gen_task_id != -1:
 		if WorkerThreadPool.is_task_completed(self.gen_task_id):
 			WorkerThreadPool.wait_for_task_completion(self.gen_task_id)
@@ -180,8 +189,9 @@ func _process(delta: float) -> void:
 
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_CLOSE_REQUEST:
 		self.timer_running = false
+		self._autosave_current_game()
 	elif what == NOTIFICATION_APPLICATION_RESUMED or what == NOTIFICATION_APPLICATION_FOCUS_IN:
 		if self.current_screen == Screen.GAME and self.hex_board_view != null and not self.hex_board_view.is_solved and not self.is_generating and self.modal_layer.get_child_count() == 0:
 			self.timer_running = true
@@ -469,7 +479,7 @@ func _finish_splash() -> void:
 	self._switch_screen(Screen.TITLE, true)
 	if not self.checked_first_howto:
 		self.checked_first_howto = true
-		if not bool(self.stats.get_setting("seen_howto", false)) and not self.stats.has_any_hex_clear():
+		if not bool(self.stats.get_setting("seen_howto", false)) and not self.stats.has_any_hex_clear() and not self.stats.has_saved_session():
 			self.stats.set_setting("seen_howto", true)
 			self.call_deferred("_show_howto_modal")
 
@@ -524,6 +534,61 @@ func _build_title_view() -> void:
 		self.sfx.play("ui_click")
 		self._show_settings_modal())
 	top_bar.add_child(gear_circle)
+	self.resume_banner_wrap = MarginContainer.new()
+	self.resume_banner_wrap.add_theme_constant_override("margin_left", 10)
+	self.resume_banner_wrap.add_theme_constant_override("margin_right", 10)
+	self.resume_banner_wrap.add_theme_constant_override("margin_top", 4)
+	self.resume_banner_wrap.visible = false
+	vbox.add_child(self.resume_banner_wrap)
+	self.resume_banner_btn = Button.new()
+	self.resume_banner_btn.text = ""
+	self.resume_banner_btn.custom_minimum_size = Vector2(0, 48)
+	self.resume_banner_btn.focus_mode = Control.FOCUS_NONE
+	self._style_button(self.resume_banner_btn, ACCENT_TEAL, Color.WHITE, 20, ACCENT_TEAL.darkened(0.18), 2)
+	self.resume_banner_btn.pressed.connect(func() -> void:
+		self.sfx.play("ui_click")
+		self._resume_saved_session())
+	self.resume_banner_wrap.add_child(self.resume_banner_btn)
+	var res_pad: MarginContainer = MarginContainer.new()
+	res_pad.set_anchors_preset(Control.PRESET_FULL_RECT)
+	res_pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	res_pad.add_theme_constant_override("margin_left", 14)
+	res_pad.add_theme_constant_override("margin_right", 14)
+	self.resume_banner_btn.add_child(res_pad)
+	var res_hbox: HBoxContainer = HBoxContainer.new()
+	res_hbox.add_theme_constant_override("separation", 8)
+	res_hbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	res_pad.add_child(res_hbox)
+	var res_icon_wrap: CenterContainer = CenterContainer.new()
+	res_icon_wrap.custom_minimum_size = Vector2(22, 22)
+	res_icon_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	res_hbox.add_child(res_icon_wrap)
+	var res_icon: Control = Control.new()
+	res_icon.custom_minimum_size = Vector2(18, 18)
+	res_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	res_icon.draw.connect(func() -> void:
+		UiIcons.draw_icon(res_icon, "play", Color.WHITE))
+	res_icon_wrap.add_child(res_icon)
+	var res_title: Label = Label.new()
+	res_title.text = "つづきから"
+	res_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	res_title.add_theme_font_size_override("font_size", 15)
+	res_title.add_theme_color_override("font_color", Color.WHITE)
+	res_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	self._apply_extrabold(res_title)
+	res_hbox.add_child(res_title)
+	var res_spacer: Control = Control.new()
+	res_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	res_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	res_hbox.add_child(res_spacer)
+	self.resume_meta_lbl = Label.new()
+	self.resume_meta_lbl.text = ""
+	self.resume_meta_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	self.resume_meta_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	self.resume_meta_lbl.add_theme_font_size_override("font_size", 13)
+	self.resume_meta_lbl.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0, 0.92))
+	self.resume_meta_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	res_hbox.add_child(self.resume_meta_lbl)
 	var stage_layer: Control = Control.new()
 	stage_layer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	stage_layer.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -881,9 +946,17 @@ func _refresh_title_ui() -> void:
 		var daily_cta: String = "カレンダー" if daily_cleared else "プレイ"
 		var stage_ribbon: String = "%d / %d" % [cleared_cnt, StatsManager.TOTAL_STAGES]
 		self.hex_cluster_picker.set_home_state(daily_ribbon, daily_cleared, daily_cta, stage_ribbon, self.current_hex_radius)
+	var saved_session: Dictionary = self.stats.load_session()
+	var has_resume: bool = not saved_session.is_empty()
+	if self.resume_banner_wrap != null:
+		self.resume_banner_wrap.visible = has_resume
+		if has_resume and self.resume_meta_lbl != null:
+			self.resume_meta_lbl.text = _format_session_meta(saved_session)
 	self.title_mole_quote_idx = -1
 	if self.title_speech_lbl != null:
-		if not daily_cleared:
+		if has_resume:
+			self.title_speech_lbl.text = "とちゅうの草原が\nまってるよ〜！"
+		elif not daily_cleared:
 			self.title_speech_lbl.text = "きょうのデイリー\nいっしょに掘ろうよ！"
 		elif next_stage > 0:
 			self.title_speech_lbl.text = "つぎは Stage %d だね！\nいっしょに冒険しよう！" % [next_stage]
@@ -1752,6 +1825,7 @@ func _build_game_view() -> void:
 	self.hex_board_view.puzzle_solved.connect(self._on_puzzle_solved)
 	self.hex_board_view.board_rotation_changed.connect(self._on_hex_board_rotation_changed)
 	self.hex_board_view.memo_mode_changed.connect(self._on_memo_mode_changed)
+	self.hex_board_view.progress_changed.connect(self._on_board_progress_changed)
 	self.hex_board_view.sfx_requested.connect(func(sfx_name: String, jitter: float) -> void:
 		self.sfx.play(sfx_name, jitter))
 	self.hex_board_view.sfx_pitched_requested.connect(func(sfx_name: String, pitch: float) -> void:
@@ -1865,6 +1939,8 @@ func _build_footer_icon_content(btn: Button, caption: String, draw_fn: Callable,
 
 
 func _switch_screen(target: Screen.Type, animate: bool = true) -> void:
+	if self.current_screen == Screen.GAME and target != Screen.GAME:
+		self._autosave_current_game()
 	self._close_modals()
 	self.current_screen = target
 	if target != Screen.GAME:
@@ -1892,6 +1968,8 @@ func _switch_screen(target: Screen.Type, animate: bool = true) -> void:
 
 
 func _go_to_title() -> void:
+	if self.current_screen == Screen.GAME:
+		self._autosave_current_game()
 	self._refresh_title_ui()
 	self._switch_screen(Screen.TITLE, true)
 
@@ -1916,9 +1994,13 @@ static func _hex_label(radius: int) -> String:
 	return "幅%d（%s・%d匹 / %dマス）" % [d, tier, d, cells]
 
 
-func _start_free_game(radius: int) -> void:
+func _start_free_game(radius: int, allow_resume: bool = true) -> void:
+	if allow_resume and self._saved_session_matches(GameMode.FREE, radius, 0, ""):
+		if self._resume_saved_session():
+			return
 	self.current_mode = GameMode.FREE
 	self.current_hex_radius = radius
+	self.has_session_for_current_board = false
 	self.stats.set_setting("last_hex_radius", radius)
 	self.mode_btn_lbl.text = "%s ▼" % [_hex_short(radius)]
 	self.new_board_lbl.text = "新規"
@@ -1926,9 +2008,14 @@ func _start_free_game(radius: int) -> void:
 	self._launch_hex_generation(radius, 0)
 
 
-func _start_stage_game(stage_id: int) -> void:
+func _start_stage_game(stage_id: int, allow_resume: bool = true) -> void:
+	var clamped_id: int = clampi(stage_id, 1, StatsManager.TOTAL_STAGES)
+	if allow_resume and self._saved_session_matches(GameMode.STAGE, 0, clamped_id, ""):
+		if self._resume_saved_session():
+			return
 	self.current_mode = GameMode.STAGE
-	self.current_stage_id = clampi(stage_id, 1, StatsManager.TOTAL_STAGES)
+	self.current_stage_id = clamped_id
+	self.has_session_for_current_board = false
 	var radius: int = StatsManager.get_stage_radius(self.current_stage_id)
 	var seed_val: int = StatsManager.get_stage_seed(self.current_stage_id)
 	self.mode_btn_lbl.text = "Stage %d" % [self.current_stage_id]
@@ -1942,13 +2029,18 @@ func _start_daily_game() -> void:
 	self._start_daily_for_date(int(td["year"]), int(td["month"]), int(td["day"]), false)
 
 
-func _start_daily_for_date(year: int, month: int, day: int, from_calendar: bool = false) -> void:
+func _start_daily_for_date(year: int, month: int, day: int, from_calendar: bool = false, allow_resume: bool = true) -> void:
+	var date_key: String = StatsManager.make_date_key(year, month, day)
+	if allow_resume and self._saved_session_matches(GameMode.DAILY, 0, 0, date_key):
+		if self._resume_saved_session(from_calendar, true):
+			return
 	self.current_mode = GameMode.DAILY
 	self.current_daily_year = year
 	self.current_daily_month = month
 	self.current_daily_day = day
-	self.current_daily_key = StatsManager.make_date_key(year, month, day)
+	self.current_daily_key = date_key
 	self.daily_launched_from_calendar = from_calendar
+	self.has_session_for_current_board = false
 	var seed_val: int = StatsManager.get_seed_for_date(year, month, day)
 	self.mode_btn_lbl.text = "%d/%d" % [month, day]
 	self.new_board_lbl.text = "やり直す"
@@ -1957,12 +2049,144 @@ func _start_daily_for_date(year: int, month: int, day: int, from_calendar: bool 
 
 
 func _restart_current_mode() -> void:
+	if self.has_session_for_current_board or self._saved_session_matches(self.current_mode, self.current_hex_radius, self.current_stage_id, self.current_daily_key):
+		self.stats.clear_session()
+	self.has_session_for_current_board = false
 	if self.current_mode == GameMode.FREE:
 		self._launch_hex_generation(self.current_hex_radius, 0)
 	elif self.current_mode == GameMode.STAGE:
 		self._launch_hex_generation(StatsManager.get_stage_radius(self.current_stage_id), StatsManager.get_stage_seed(self.current_stage_id))
 	else:
 		self._launch_hex_generation(StatsManager.DAILY_RADIUS, StatsManager.get_seed_for_date(self.current_daily_year, self.current_daily_month, self.current_daily_day))
+
+
+static func _mode_to_int(mode: GameMode.Type) -> int:
+	match mode:
+		GameMode.STAGE:
+			return 1
+		GameMode.DAILY:
+			return 2
+		_:
+			return 0
+
+
+static func _int_to_mode(val: int) -> GameMode.Type:
+	match val:
+		1:
+			return GameMode.STAGE
+		2:
+			return GameMode.DAILY
+		_:
+			return GameMode.FREE
+
+
+static func _format_session_meta(saved: Dictionary) -> String:
+	var mode: GameMode.Type = _int_to_mode(int(saved.get("mode", 0)))
+	var label: String = ""
+	if mode == GameMode.FREE:
+		label = _hex_short(int(saved.get("hex_radius", 3)))
+	elif mode == GameMode.STAGE:
+		label = "Stage %d" % [int(saved.get("stage_id", 1))]
+	else:
+		label = "%d/%d デイリー" % [int(saved.get("daily_month", 1)), int(saved.get("daily_day", 1))]
+	var found: int = int(saved.get("found_moles", 0))
+	var total: int = int(saved.get("total_moles", 7))
+	var t_str: String = StatsManager.format_time_short(float(saved.get("elapsed_time", 0.0)))
+	return "%s ・ %d/%d匹 ・ %s" % [label, found, total, t_str]
+
+
+func _saved_session_matches(mode: GameMode.Type, radius: int, stage_id: int, daily_key: String) -> bool:
+	var saved: Dictionary = self.stats.load_session()
+	if saved.is_empty():
+		return false
+	if _int_to_mode(int(saved.get("mode", -1))) != mode:
+		return false
+	if mode == GameMode.FREE:
+		return int(saved.get("hex_radius", 0)) == radius
+	if mode == GameMode.STAGE:
+		return int(saved.get("stage_id", 0)) == stage_id
+	return str(saved.get("daily_key", "")) == daily_key
+
+
+func _on_board_progress_changed() -> void:
+	self._autosave_current_game()
+
+
+func _autosave_current_game() -> void:
+	if self.current_screen != Screen.GAME or self.is_generating or self.hex_board_view == null or self.hex_board_view.is_solved or self.hex_board_view.coords.is_empty():
+		return
+	if not self.has_session_for_current_board and not self.hex_board_view.has_player_progress() and self.mistakes_this_game == 0:
+		return
+	var payload: Dictionary = self.hex_board_view.export_session_state()
+	payload["mode"] = _mode_to_int(self.current_mode)
+	payload["hex_radius"] = self.current_hex_radius
+	payload["stage_id"] = self.current_stage_id
+	payload["daily_year"] = self.current_daily_year
+	payload["daily_month"] = self.current_daily_month
+	payload["daily_day"] = self.current_daily_day
+	payload["daily_key"] = self.current_daily_key
+	payload["elapsed_time"] = self.elapsed_time
+	payload["mistakes"] = self.mistakes_this_game
+	self.has_session_for_current_board = true
+	self.autosave_elapsed_accum = 0.0
+	self.stats.save_session(payload)
+
+
+func _resume_saved_session(from_calendar: bool = false, override_calendar_flag: bool = false) -> bool:
+	if self.is_generating or self.hex_board_view == null:
+		return false
+	var saved: Dictionary = self.stats.load_session()
+	if saved.is_empty():
+		return false
+	var mode: GameMode.Type = _int_to_mode(int(saved.get("mode", 0)))
+	if not self.hex_board_view.restore_session_state(saved):
+		self.stats.clear_session()
+		self._refresh_title_ui()
+		return false
+	self._close_modals()
+	self.current_mode = mode
+	if mode == GameMode.FREE:
+		self.current_hex_radius = clampi(int(saved.get("hex_radius", self.hex_board_view.hex_radius)), 2, 5)
+		self.stats.set_setting("last_hex_radius", self.current_hex_radius)
+		self.mode_btn_lbl.text = "%s ▼" % [_hex_short(self.current_hex_radius)]
+		self.new_board_lbl.text = "新規"
+	elif mode == GameMode.STAGE:
+		self.current_stage_id = clampi(int(saved.get("stage_id", 1)), 1, StatsManager.TOTAL_STAGES)
+		self.mode_btn_lbl.text = "Stage %d" % [self.current_stage_id]
+		self.new_board_lbl.text = "やり直す"
+	else:
+		self.current_daily_year = int(saved.get("daily_year", 2026))
+		self.current_daily_month = int(saved.get("daily_month", 1))
+		self.current_daily_day = int(saved.get("daily_day", 1))
+		self.current_daily_key = str(saved.get("daily_key", StatsManager.make_date_key(self.current_daily_year, self.current_daily_month, self.current_daily_day)))
+		self.daily_launched_from_calendar = from_calendar if override_calendar_flag else false
+		self.mode_btn_lbl.text = "%d/%d" % [self.current_daily_month, self.current_daily_day]
+		self.new_board_lbl.text = "やり直す"
+	self.elapsed_time = maxf(0.0, float(saved.get("elapsed_time", 0.0)))
+	self.mistakes_this_game = maxi(0, int(saved.get("mistakes", 0)))
+	self.autosave_elapsed_accum = 0.0
+	self.has_session_for_current_board = true
+	self.timer_label.text = StatsManager.format_time(self.elapsed_time)
+	self._rebuild_indicators(self.hex_board_view.num_moles)
+	self._refresh_mistake_badge(false)
+	self._refresh_auto_x_button()
+	self._refresh_memo_ui(self.hex_board_view.memo_mode)
+	self._refresh_undo_button()
+	self._refresh_hex_rotation_buttons(self.hex_board_view.rotation_step)
+	var restored_status: Array = []
+	restored_status.resize(self.hex_board_view.num_moles)
+	restored_status.fill(0)
+	for i in range(0, self.hex_board_view.coords.size()):
+		if self.hex_board_view.states[i] == CellState.MOLE:
+			var rid: int = int(self.hex_board_view.regions[i])
+			if self.hex_board_view.conflicts[i]:
+				restored_status[rid] = 2
+			elif int(restored_status[rid]) != 2:
+				restored_status[rid] = 1
+	self._on_board_state_changed(restored_status)
+	self._switch_screen(Screen.GAME, true)
+	self.timer_running = true
+	return true
 
 
 func _launch_hex_generation(radius: int, seed_val: int) -> void:
@@ -1972,6 +2196,8 @@ func _launch_hex_generation(radius: int, seed_val: int) -> void:
 	self.timer_running = false
 	self.elapsed_time = 0.0
 	self.mistakes_this_game = 0
+	self.autosave_elapsed_accum = 0.0
+	self.has_session_for_current_board = false
 	self._refresh_mistake_badge(false)
 	self.timer_label.text = "00:00.0"
 	self.is_generating = true
@@ -2180,6 +2406,8 @@ func _refresh_auto_x_button() -> void:
 
 func _on_puzzle_solved() -> void:
 	self.timer_running = false
+	self.has_session_for_current_board = false
+	self.stats.clear_session()
 	var previous_medal_progress: Dictionary[String, int] = self.stats.get_medal_progress()
 	var summary: Dictionary = {}
 	if self.current_mode == GameMode.FREE:
