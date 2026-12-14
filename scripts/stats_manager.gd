@@ -403,6 +403,7 @@ func record_daily_clear(date_key: String, elapsed: float, mistakes: int, hints_u
 		"diff": diff,
 		"elapsed": elapsed,
 		"mistakes": mistakes,
+		"hints": hints_used,
 		"date_key": date_key,
 		"total_daily": self.get_daily_total_clears(),
 		"daily_streak": self.get_daily_streak()
@@ -477,3 +478,16 @@ func clear_session() -> void:
 		return
 	file.store_string(JSON.stringify({"version": SESSION_SCHEMA_VERSION, "active": false}))
 	file.close()
+
+
+func reset_play_data() -> void:
+	self.data["hex_sizes"] = {}
+	self.data["hex_stages"] = {}
+	self.data["hex_daily"] = {}
+	self.data["sizes"] = {}
+	self.data["stages"] = {}
+	self.data["daily"] = {}
+	self.data["settings"]["last_hex_radius"] = 3
+	self.data["settings"]["seen_howto"] = false
+	self.save_data()
+	self.clear_session()

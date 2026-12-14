@@ -554,6 +554,7 @@ class StatsManager extends RefCounted
             'diff' => $diff,
             'elapsed' => $elapsed,
             'mistakes' => $mistakes,
+            'hints' => $hints_used,
             'date_key' => $date_key,
             'total_daily' => $this->get_daily_total_clears(),
             'daily_streak' => $this->get_daily_streak(),
@@ -661,5 +662,19 @@ class StatsManager extends RefCounted
             'active' => false,
         ])));
         $file->close();
+    }
+
+    public function reset_play_data(): void
+    {
+        $this->data['hex_sizes'] = dict();
+        $this->data['hex_stages'] = dict();
+        $this->data['hex_daily'] = dict();
+        $this->data['sizes'] = dict();
+        $this->data['stages'] = dict();
+        $this->data['daily'] = dict();
+        $this->data['settings']['last_hex_radius'] = 3;
+        $this->data['settings']['seen_howto'] = false;
+        $this->save_data();
+        $this->clear_session();
     }
 }

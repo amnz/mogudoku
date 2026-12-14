@@ -101,7 +101,9 @@ var cal_detail_left_lbl: Label = null
 var cal_detail_right_lbl: Label = null
 var cal_detail_medal_lbl: Label = null
 var cal_detail_home_btn: Button = null
+var cal_detail_share_btn: Button = null
 var cal_detail_play_btn: Button = null
+var cal_share_feedback_seq: int = 0
 var hex_board_view: HexBoardView = null
 var hex_tilt_btns: Array[Button] = []
 var hex_tilt_icons: Array[Control] = []
@@ -1216,11 +1218,11 @@ func _build_daily_calendar_view() -> void:
 	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
 	margin.add_theme_constant_override("margin_left", 18)
 	margin.add_theme_constant_override("margin_right", 18)
-	margin.add_theme_constant_override("margin_top", 42)
-	margin.add_theme_constant_override("margin_bottom", 94)
+	margin.add_theme_constant_override("margin_top", 34)
+	margin.add_theme_constant_override("margin_bottom", 92)
 	self.daily_calendar_view.add_child(margin)
 	var vbox: VBoxContainer = VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 12)
+	vbox.add_theme_constant_override("separation", 10)
 	margin.add_child(vbox)
 	var top_bar: HBoxContainer = HBoxContainer.new()
 	top_bar.add_theme_constant_override("separation", 8)
@@ -1257,24 +1259,19 @@ func _build_daily_calendar_view() -> void:
 	self.cal_streak_lbl.add_theme_color_override("font_color", TEXT_DARK)
 	self._apply_extrabold(self.cal_streak_lbl)
 	sp_hbox.add_child(self.cal_streak_lbl)
-	var top_sp: Control = Control.new()
-	top_sp.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	top_sp.size_flags_stretch_ratio = 0.14
-	top_sp.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	vbox.add_child(top_sp)
 	var hero_card: PanelContainer = PanelContainer.new()
 	var hc_sb: StyleBoxFlat = self._make_pill_style(Color(1.0, 0.992, 0.976, 0.96), 24, true, Color.WHITE, 3)
 	hc_sb.content_margin_left = 14
 	hc_sb.content_margin_right = 14
-	hc_sb.content_margin_top = 12
-	hc_sb.content_margin_bottom = 12
+	hc_sb.content_margin_top = 10
+	hc_sb.content_margin_bottom = 10
 	hero_card.add_theme_stylebox_override("panel", hc_sb)
 	vbox.add_child(hero_card)
 	var hero_hbox: HBoxContainer = HBoxContainer.new()
 	hero_hbox.add_theme_constant_override("separation", 12)
 	hero_card.add_child(hero_hbox)
 	var badge_box: PanelContainer = PanelContainer.new()
-	badge_box.custom_minimum_size = Vector2(64, 64)
+	badge_box.custom_minimum_size = Vector2(58, 58)
 	var bb_sb: StyleBoxFlat = self._make_pill_style(Color("#5EB882"), 18, true, Color.WHITE, 3)
 	bb_sb.content_margin_left = 6
 	bb_sb.content_margin_right = 6
@@ -1342,15 +1339,17 @@ func _build_daily_calendar_view() -> void:
 		ms_row.add_child(ml)
 		self.cal_milestone_lbls.append(ml)
 	var cal_card: PanelContainer = PanelContainer.new()
+	cal_card.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	var cc_sb: StyleBoxFlat = self._make_pill_style(Color(1.0, 0.992, 0.976, 0.98), 26, true, Color.WHITE, 3)
 	cc_sb.content_margin_left = 12
 	cc_sb.content_margin_right = 12
-	cc_sb.content_margin_top = 12
-	cc_sb.content_margin_bottom = 12
+	cc_sb.content_margin_top = 10
+	cc_sb.content_margin_bottom = 10
 	cal_card.add_theme_stylebox_override("panel", cc_sb)
 	vbox.add_child(cal_card)
 	var cal_vbox: VBoxContainer = VBoxContainer.new()
-	cal_vbox.add_theme_constant_override("separation", 8)
+	cal_vbox.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	cal_vbox.add_theme_constant_override("separation", 6)
 	cal_card.add_child(cal_vbox)
 	var nav_row: HBoxContainer = HBoxContainer.new()
 	nav_row.add_theme_constant_override("separation", 8)
@@ -1383,8 +1382,9 @@ func _build_daily_calendar_view() -> void:
 		self._shift_calendar_month(1))
 	nav_row.add_child(self.cal_next_month_btn)
 	self.hex_calendar_view = HexCalendarView.new()
-	self.hex_calendar_view.custom_minimum_size = Vector2(0, 380)
+	self.hex_calendar_view.custom_minimum_size = Vector2(0, 280)
 	self.hex_calendar_view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	self.hex_calendar_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	self.hex_calendar_view.day_selected.connect(func(y: int, mo: int, d: int) -> void:
 		self.sfx.play("ui_click")
 		self.cal_celebrate_mode = false
@@ -1394,15 +1394,10 @@ func _build_daily_calendar_view() -> void:
 		self._refresh_daily_calendar_detail())
 	self.hex_calendar_view.stamp_landed.connect(self._on_calendar_stamp_landed)
 	cal_vbox.add_child(self.hex_calendar_view)
-	var mid_sp: Control = Control.new()
-	mid_sp.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	mid_sp.size_flags_stretch_ratio = 0.16
-	mid_sp.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	vbox.add_child(mid_sp)
 	self.cal_detail_card = PanelContainer.new()
 	vbox.add_child(self.cal_detail_card)
 	var det_vbox: VBoxContainer = VBoxContainer.new()
-	det_vbox.add_theme_constant_override("separation", 10)
+	det_vbox.add_theme_constant_override("separation", 8)
 	self.cal_detail_card.add_child(det_vbox)
 	var det_top: HBoxContainer = HBoxContainer.new()
 	det_top.add_theme_constant_override("separation", 8)
@@ -1440,29 +1435,35 @@ func _build_daily_calendar_view() -> void:
 	self.cal_detail_home_btn.text = "ホームへ"
 	self.cal_detail_home_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	self.cal_detail_home_btn.custom_minimum_size = Vector2(0, 50)
-	self.cal_detail_home_btn.add_theme_font_size_override("font_size", 16)
+	self.cal_detail_home_btn.add_theme_font_size_override("font_size", 15)
 	self._apply_extrabold(self.cal_detail_home_btn)
 	self._style_button(self.cal_detail_home_btn, ACCENT_SOFT, TEXT_DARK, 16)
 	self.cal_detail_home_btn.pressed.connect(func() -> void:
 		self.sfx.play("ui_click")
 		self._go_to_title())
 	det_btns.add_child(self.cal_detail_home_btn)
+	self.cal_detail_share_btn = Button.new()
+	self.cal_detail_share_btn.text = "結果をコピー"
+	self.cal_detail_share_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	self.cal_detail_share_btn.custom_minimum_size = Vector2(0, 50)
+	self.cal_detail_share_btn.add_theme_font_size_override("font_size", 15)
+	self._apply_extrabold(self.cal_detail_share_btn)
+	self._style_button(self.cal_detail_share_btn, ACCENT_ORANGE, Color.WHITE, 16)
+	self.cal_detail_share_btn.pressed.connect(func() -> void:
+		self.sfx.play("ui_click")
+		self._copy_daily_share_text())
+	det_btns.add_child(self.cal_detail_share_btn)
 	self.cal_detail_play_btn = Button.new()
 	self.cal_detail_play_btn.text = "もういちど遊ぶ"
 	self.cal_detail_play_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	self.cal_detail_play_btn.custom_minimum_size = Vector2(0, 50)
-	self.cal_detail_play_btn.add_theme_font_size_override("font_size", 16)
+	self.cal_detail_play_btn.add_theme_font_size_override("font_size", 15)
 	self._apply_extrabold(self.cal_detail_play_btn)
 	self._style_button(self.cal_detail_play_btn, ACCENT_TEAL, Color.WHITE, 16)
 	self.cal_detail_play_btn.pressed.connect(func() -> void:
 		self.sfx.play("ui_click")
 		self._start_daily_for_date(self.cal_view_year, self.cal_view_month, self.cal_selected_day, true))
 	det_btns.add_child(self.cal_detail_play_btn)
-	var bot_sp: Control = Control.new()
-	bot_sp.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	bot_sp.size_flags_stretch_ratio = 0.34
-	bot_sp.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	vbox.add_child(bot_sp)
 	self.daily_calendar_view.add_child(self._build_bottom_nav_bar("home"))
 
 
@@ -1572,6 +1573,10 @@ func _refresh_daily_calendar_detail() -> void:
 	var medal_notice: String = str(self.cal_celebrate_summary.get("medal_notice", "")) if self.cal_celebrate_mode else ""
 	self.cal_detail_medal_lbl.text = medal_notice
 	self.cal_detail_medal_lbl.visible = medal_notice != ""
+	self.cal_share_feedback_seq += 1
+	if self.cal_detail_share_btn != null:
+		self.cal_detail_share_btn.text = "結果をコピー"
+		self._style_button(self.cal_detail_share_btn, ACCENT_ORANGE, Color.WHITE, 16)
 	if self.cal_celebrate_mode:
 		var card_sb: StyleBoxFlat = self._make_pill_style(Color("#FFFBF0"), 22, true, Color("#FFD84D"), 3)
 		card_sb.content_margin_left = 16
@@ -1597,6 +1602,8 @@ func _refresh_daily_calendar_detail() -> void:
 		self.cal_detail_home_btn.visible = true
 		self.cal_detail_home_btn.text = "ホームへもどる"
 		self._style_button(self.cal_detail_home_btn, ACCENT_TEAL, Color.WHITE, 16)
+		if self.cal_detail_share_btn != null:
+			self.cal_detail_share_btn.visible = true
 		self.cal_detail_play_btn.visible = false
 	else:
 		var card_sb: StyleBoxFlat = self._make_pill_style(Color(1.0, 0.992, 0.976, 0.98), 22, true, Color.WHITE, 3)
@@ -1627,7 +1634,57 @@ func _refresh_daily_calendar_detail() -> void:
 		self.cal_detail_home_btn.visible = true
 		self.cal_detail_home_btn.text = "ホームへ"
 		self._style_button(self.cal_detail_home_btn, ACCENT_SOFT, TEXT_DARK, 16)
+		if self.cal_detail_share_btn != null:
+			self.cal_detail_share_btn.visible = is_cleared
 		self.cal_detail_play_btn.visible = true
+
+
+func _build_daily_share_text() -> String:
+	var date_key: String = StatsManager.make_date_key(self.cal_view_year, self.cal_view_month, self.cal_selected_day)
+	var rec: Dictionary = self.stats.get_daily_record(date_key)
+	var date_disp: String = "%04d/%02d/%02d" % [self.cal_view_year, self.cal_view_month, self.cal_selected_day]
+	var t_val: float = -1.0
+	var mis_val: int = 0
+	var hints_val: int = 0
+	var is_clean: bool = false
+	if self.cal_celebrate_mode:
+		t_val = float(self.cal_celebrate_summary.get("elapsed", float(rec.get("time", -1.0))))
+		mis_val = int(self.cal_celebrate_summary.get("mistakes", 0))
+		hints_val = int(self.cal_celebrate_summary.get("hints", 0))
+		is_clean = mis_val == 0 and hints_val == 0
+	else:
+		t_val = float(rec.get("time", -1.0))
+		mis_val = int(rec.get("mistakes", 0))
+		hints_val = int(rec.get("hints", 0))
+		is_clean = bool(rec.get("no_mistake", mis_val == 0 and hints_val == 0))
+	var time_str: String = StatsManager.format_time(t_val)
+	var result_detail: String = ""
+	if is_clean:
+		result_detail = "✨ノーミス！"
+	elif hints_val > 0:
+		result_detail = "ミス%d回・ヒント%d回" % [mis_val, hints_val]
+	else:
+		result_detail = "ミス%d回" % [mis_val]
+	var days_in_m: int = StatsManager.get_days_in_month(self.cal_view_year, self.cal_view_month)
+	var m_clears: int = self.stats.get_month_clear_count(self.cal_view_year, self.cal_view_month)
+	var streak: int = self.stats.get_daily_streak()
+	var progress_line: String = "🔥 %d日連続クリア（%d月 %d/%d日）" % [streak, self.cal_view_month, m_clears, days_in_m] if streak > 0 and (self.cal_celebrate_mode or date_key == StatsManager.get_today_key()) else "📅 %d月のスタンプ %d/%d日" % [self.cal_view_month, m_clears, days_in_m]
+	return "モグドク デイリー %s 🌱\n⏱ %s｜%s\n%s\n#モグドク https://amnz.github.io/mogudoku/" % [date_disp, time_str, result_detail, progress_line]
+
+
+func _copy_daily_share_text() -> void:
+	var share_text: String = self._build_daily_share_text()
+	DisplayServer.clipboard_set(share_text)
+	if self.cal_detail_share_btn == null:
+		return
+	self.cal_share_feedback_seq += 1
+	var seq: int = self.cal_share_feedback_seq
+	self.cal_detail_share_btn.text = "コピーしました！"
+	self._style_button(self.cal_detail_share_btn, ACCENT_GREEN, Color.WHITE, 16)
+	await self.get_tree().create_timer(2.0).timeout
+	if seq == self.cal_share_feedback_seq and self.cal_detail_share_btn != null:
+		self.cal_detail_share_btn.text = "結果をコピー"
+		self._style_button(self.cal_detail_share_btn, ACCENT_ORANGE, Color.WHITE, 16)
 
 
 func _on_calendar_stamp_landed(_year: int, _month: int, _day: int) -> void:
@@ -3353,6 +3410,14 @@ func _show_settings_modal() -> void:
 		self.sfx.play("ui_click")
 		self._show_credits_modal())
 	vbox.add_child(credits_link)
+	var reset_btn: Button = Button.new()
+	reset_btn.text = "プレイデータを初期化"
+	reset_btn.custom_minimum_size = Vector2(0, 44)
+	self._style_button(reset_btn, Color("#FDECEC"), Color("#C24141"), 16, Color("#F3C4C4"), 2)
+	reset_btn.pressed.connect(func() -> void:
+		self.sfx.play("ui_click")
+		self._show_reset_confirm_modal())
+	vbox.add_child(reset_btn)
 	var close_btn: Button = Button.new()
 	close_btn.text = "とじる"
 	close_btn.custom_minimum_size = Vector2(0, 46)
@@ -3367,6 +3432,63 @@ func _show_settings_modal() -> void:
 	ver_lbl.add_theme_font_size_override("font_size", 12)
 	ver_lbl.add_theme_color_override("font_color", TEXT_MUTED)
 	vbox.add_child(ver_lbl)
+
+
+func _show_reset_confirm_modal() -> void:
+	var vbox: VBoxContainer = self._create_modal_shell("データを初期化しますか？")
+	var warn_lbl: Label = Label.new()
+	warn_lbl.text = "すべてのクリア記録・ベストタイム・ステージ進捗・デイリー記録・メダル・中断データが消去されます。\n\n※ 音量やオート草ふみなどの設定はそのまま残ります。\n※ この操作は取り消せません。"
+	warn_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	warn_lbl.add_theme_font_size_override("font_size", 14)
+	warn_lbl.add_theme_color_override("font_color", TEXT_DARK)
+	vbox.add_child(warn_lbl)
+	var btn_row: HBoxContainer = HBoxContainer.new()
+	btn_row.add_theme_constant_override("separation", 10)
+	vbox.add_child(btn_row)
+	var cancel_btn: Button = Button.new()
+	cancel_btn.text = "キャンセル"
+	cancel_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cancel_btn.custom_minimum_size = Vector2(0, 48)
+	self._style_button(cancel_btn, ACCENT_SOFT, TEXT_DARK, 16)
+	cancel_btn.pressed.connect(func() -> void:
+		self.sfx.play("ui_click")
+		self._show_settings_modal())
+	btn_row.add_child(cancel_btn)
+	var exec_btn: Button = Button.new()
+	exec_btn.text = "初期化する"
+	exec_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	exec_btn.custom_minimum_size = Vector2(0, 48)
+	self._style_button(exec_btn, ACCENT_RED, Color.WHITE, 16)
+	exec_btn.pressed.connect(func() -> void:
+		self.sfx.play("ui_click")
+		self._perform_play_data_reset())
+	btn_row.add_child(exec_btn)
+
+
+func _perform_play_data_reset() -> void:
+	self.has_session_for_current_board = false
+	self.timer_running = false
+	self.cal_celebrate_mode = false
+	self.cal_celebrate_summary = {}
+	self._switch_screen(Screen.TITLE, false)
+	self.stats.reset_play_data()
+	self.current_hex_radius = 3
+	self._refresh_title_ui()
+	var vbox: VBoxContainer = self._create_modal_shell("初期化しました")
+	var msg_lbl: Label = Label.new()
+	msg_lbl.text = "プレイデータを初期化しました。"
+	msg_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	msg_lbl.add_theme_font_size_override("font_size", 15)
+	msg_lbl.add_theme_color_override("font_color", TEXT_DARK)
+	vbox.add_child(msg_lbl)
+	var ok_btn: Button = Button.new()
+	ok_btn.text = "OK"
+	ok_btn.custom_minimum_size = Vector2(0, 46)
+	self._style_button(ok_btn, ACCENT_TEAL, Color.WHITE, 16)
+	ok_btn.pressed.connect(func() -> void:
+		self.sfx.play("ui_click")
+		self._close_modals())
+	vbox.add_child(ok_btn)
 
 
 func _show_credits_modal() -> void:
