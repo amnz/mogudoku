@@ -5,4 +5,5 @@ enum GameMode: int
     case FREE = 0;
     case STAGE = 1;
     case DAILY = 2;
+    case TUTORIAL = 3;
 }

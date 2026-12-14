@@ -28,6 +28,7 @@ var elapsed_time: float = 0.0
 var timer_running: bool = false
 var mistakes_this_game: int = 0
 var hints_used_this_game: int = 0
+var tutorial_step: int = 0
 var autosave_elapsed_accum: float = 0.0
 var has_session_for_current_board: bool = false
 var is_generating: bool = false
@@ -486,7 +487,7 @@ func _finish_splash() -> void:
 		self.checked_first_howto = true
 		if not bool(self.stats.get_setting("seen_howto", false)) and not self.stats.has_any_hex_clear() and not self.stats.has_saved_session():
 			self.stats.set_setting("seen_howto", true)
-			self.call_deferred("_show_howto_modal")
+			self.call_deferred("_start_tutorial_game")
 
 
 func _build_title_view() -> void:
@@ -1842,6 +1843,7 @@ func _build_game_view() -> void:
 	self.hex_board_view.board_rotation_changed.connect(self._on_hex_board_rotation_changed)
 	self.hex_board_view.memo_mode_changed.connect(self._on_memo_mode_changed)
 	self.hex_board_view.hint_state_changed.connect(self._on_hint_state_changed)
+	self.hex_board_view.tutorial_step_progressed.connect(self._on_tutorial_step_progressed)
 	self.hex_board_view.progress_changed.connect(self._on_board_progress_changed)
 	self.hex_board_view.sfx_requested.connect(func(sfx_name: String, jitter: float) -> void:
 		self.sfx.play(sfx_name, jitter))
@@ -1958,7 +1960,13 @@ func _build_footer_icon_content(btn: Button, caption: String, draw_fn: Callable,
 
 func _switch_screen(target: Screen.Type, animate: bool = true) -> void:
 	if self.current_screen == Screen.GAME and target != Screen.GAME:
-		self._autosave_current_game()
+		if self.current_mode == GameMode.TUTORIAL:
+			self.tutorial_step = 0
+			if self.hex_board_view != null:
+				self.hex_board_view.clear_tutorial_guide()
+				self.hex_board_view.auto_x_enabled = bool(self.stats.get_setting("auto_x", false))
+		else:
+			self._autosave_current_game()
 	self._close_modals()
 	self.current_screen = target
 	if target != Screen.GAME:
@@ -2067,6 +2075,9 @@ func _start_daily_for_date(year: int, month: int, day: int, from_calendar: bool 
 
 
 func _restart_current_mode() -> void:
+	if self.current_mode == GameMode.TUTORIAL:
+		self._start_tutorial_game()
+		return
 	if self.has_session_for_current_board or self._saved_session_matches(self.current_mode, self.current_hex_radius, self.current_stage_id, self.current_daily_key):
 		self.stats.clear_session()
 	self.has_session_for_current_board = false
@@ -2076,6 +2087,133 @@ func _restart_current_mode() -> void:
 		self._launch_hex_generation(StatsManager.get_stage_radius(self.current_stage_id), StatsManager.get_stage_seed(self.current_stage_id))
 	else:
 		self._launch_hex_generation(StatsManager.DAILY_RADIUS, StatsManager.get_seed_for_date(self.current_daily_year, self.current_daily_month, self.current_daily_day))
+
+
+static func _build_tutorial_puzzle() -> Dictionary:
+	var r_rad: int = 2
+	var coords: Array[Vector2i] = []
+	var c_to_id: Dictionary = {}
+	for q in range(-r_rad, (r_rad) + 1):
+		for r in range(-r_rad, (r_rad) + 1):
+			var s: int = -q - r
+			if absi(s) <= r_rad:
+				var v: Vector2i = Vector2i(q, r)
+				c_to_id[v] = coords.size()
+				coords.append(v)
+	var reg_by_coord: Dictionary = {
+		Vector2i(-2, 0): 0,
+		Vector2i(-1, 2): 1,
+		Vector2i(-2, 1): 1,
+		Vector2i(-2, 2): 1,
+		Vector2i(-1, 1): 1,
+		Vector2i(0, 1): 1,
+		Vector2i(0, 2): 1,
+		Vector2i(0, -1): 2,
+		Vector2i(-1, -1): 2,
+		Vector2i(-1, 0): 2,
+		Vector2i(0, 0): 2,
+		Vector2i(1, 1): 3,
+		Vector2i(1, 0): 3,
+		Vector2i(2, 0): 3,
+		Vector2i(2, -2): 4,
+		Vector2i(0, -2): 4,
+		Vector2i(1, -2): 4,
+		Vector2i(1, -1): 4,
+		Vector2i(2, -1): 4
+	}
+	var regions: Array[int] = []
+	for v_var: Vector2i in coords:
+		var v: Vector2i = v_var
+		regions.append(int(reg_by_coord.get(v, 0)))
+	var solution: Array[int] = [int(c_to_id[Vector2i(-2, 0)]), int(c_to_id[Vector2i(-1, 2)]), int(c_to_id[Vector2i(0, -1)]), int(c_to_id[Vector2i(1, 1)]), int(c_to_id[Vector2i(2, -2)])]
+	return {
+		"radius": 2,
+		"size": 5,
+		"coords": coords,
+		"regions": regions,
+		"solution": solution
+	}
+
+
+func _start_tutorial_game() -> void:
+	if self.is_generating:
+		return
+	self._close_modals()
+	self.current_mode = GameMode.TUTORIAL
+	self.tutorial_step = 1
+	self.has_session_for_current_board = false
+	self.elapsed_time = 0.0
+	self.mistakes_this_game = 0
+	self.hints_used_this_game = 0
+	self.autosave_elapsed_accum = 0.0
+	self.timer_label.text = "00:00.0"
+	self.mode_btn_lbl.text = "チュートリアル"
+	self.new_board_lbl.text = "やり直す"
+	var puzzle: Dictionary = _build_tutorial_puzzle()
+	self._switch_screen(Screen.GAME, true)
+	self.hex_board_view.auto_x_enabled = false
+	self.hex_board_view.setup_board(puzzle)
+	self._refresh_mistake_badge(false)
+	self._refresh_auto_x_button()
+	self._rebuild_indicators(5)
+	self._refresh_memo_ui(false)
+	self._refresh_undo_button()
+	self._apply_tutorial_step(1)
+	self.timer_running = true
+
+
+func _apply_tutorial_step(step: int) -> void:
+	if self.hex_board_view == null or self.current_mode != GameMode.TUTORIAL:
+		return
+	self.tutorial_step = step
+	var is_desktop_web: bool = OS.has_feature("web") and not DisplayServer.is_touchscreen_available()
+	var dig_verb: String = "長押し（または右クリック）" if is_desktop_web else "長押し"
+	var pink_cid: int = int(self.hex_board_view.coord_to_id.get(Vector2i(-2, 0), -1))
+	var yellow_mole_cid: int = int(self.hex_board_view.coord_to_id.get(Vector2i(1, 1), -1))
+	var row0_cids: Array[int] = [int(self.hex_board_view.coord_to_id.get(Vector2i(-1, 0), -1)), int(self.hex_board_view.coord_to_id.get(Vector2i(0, 0), -1)), int(self.hex_board_view.coord_to_id.get(Vector2i(1, 0), -1)), int(self.hex_board_view.coord_to_id.get(Vector2i(2, 0), -1))]
+	var yellow_area_cids: Array[int] = [int(self.hex_board_view.coord_to_id.get(Vector2i(1, 0), -1)), int(self.hex_board_view.coord_to_id.get(Vector2i(2, 0), -1)), yellow_mole_cid]
+	if step == 1:
+		var msg: String = "① 1色にモグラは1匹！ピンクを%sで引っこ抜こう" % [dig_verb]
+		self.hex_board_view.set_tutorial_guide(true, [pink_cid], [pink_cid], "mole", msg)
+	elif step == 2:
+		var focus_row: Array[int] = [pink_cid]
+		for rc_var: int in row0_cids:
+			focus_row.append(int(rc_var))
+		var msg: String = "② 同じ直線には1匹だけ！光る4マスをなぞって草をふもう"
+		self.hex_board_view.set_tutorial_guide(true, focus_row, row0_cids, "cross", msg)
+	elif step == 3:
+		var msg: String = "③ 黄色エリアは残り1マス！%sで2匹目を引っこ抜こう" % [dig_verb]
+		self.hex_board_view.set_tutorial_guide(true, yellow_area_cids, [yellow_mole_cid], "mole", msg)
+	else:
+		self.hex_board_view.clear_tutorial_guide()
+		if self.rule_hint_bar != null and self.rule_hint_lbl != null:
+			self.rule_hint_bar.add_theme_stylebox_override("panel", self._make_pill_style(CARD_COLOR, 14, false, ACCENT_TEAL, 2))
+			self.rule_hint_lbl.text = "④ いい調子！あと3匹、同じように見つけてクリアしよう！"
+			self.rule_hint_lbl.add_theme_color_override("font_color", TEXT_DARK)
+	self._refresh_undo_button()
+
+
+func _on_tutorial_step_progressed() -> void:
+	if self.current_mode != GameMode.TUTORIAL or self.hex_board_view == null or self.hex_board_view.is_solved:
+		return
+	if self.tutorial_step == 1:
+		var pink_cid: int = int(self.hex_board_view.coord_to_id.get(Vector2i(-2, 0), -1))
+		if pink_cid >= 0 and self.hex_board_view.states[pink_cid] == CellState.MOLE:
+			self._apply_tutorial_step(2)
+	elif self.tutorial_step == 2:
+		var row0_coords: Array[Vector2i] = [Vector2i(-1, 0), Vector2i(0, 0), Vector2i(1, 0), Vector2i(2, 0)]
+		var all_crossed: bool = true
+		for v_var: Vector2i in row0_coords:
+			var cid: int = int(self.hex_board_view.coord_to_id.get(v_var, -1))
+			if cid < 0 or self.hex_board_view.states[cid] != CellState.CROSS:
+				all_crossed = false
+				break
+		if all_crossed:
+			self._apply_tutorial_step(3)
+	elif self.tutorial_step == 3:
+		var yellow_cid: int = int(self.hex_board_view.coord_to_id.get(Vector2i(1, 1), -1))
+		if yellow_cid >= 0 and self.hex_board_view.states[yellow_cid] == CellState.MOLE:
+			self._apply_tutorial_step(4)
 
 
 static func _mode_to_int(mode: GameMode.Type) -> int:
@@ -2131,7 +2269,7 @@ func _on_board_progress_changed() -> void:
 
 
 func _autosave_current_game() -> void:
-	if self.current_screen != Screen.GAME or self.is_generating or self.hex_board_view == null or self.hex_board_view.is_solved or self.hex_board_view.coords.is_empty():
+	if self.current_screen != Screen.GAME or self.current_mode == GameMode.TUTORIAL or self.is_generating or self.hex_board_view == null or self.hex_board_view.is_solved or self.hex_board_view.coords.is_empty():
 		return
 	if not self.has_session_for_current_board and not self.hex_board_view.has_player_progress() and self.mistakes_this_game == 0 and self.hints_used_this_game == 0:
 		return
@@ -2253,7 +2391,7 @@ func _on_board_generated(puzzle: Dictionary) -> void:
 
 
 func _on_hint_btn_pressed() -> void:
-	if self.hex_board_view == null or self.is_generating or self.hex_board_view.is_solved:
+	if self.hex_board_view == null or self.is_generating or self.hex_board_view.is_solved or self.hex_board_view.tutorial_guard_active:
 		return
 	var stage: int = self.hex_board_view.hint_stage
 	if stage == 0:
@@ -2287,9 +2425,14 @@ func _on_hint_state_changed(stage: int, message: String) -> void:
 			self.hint_icon.queue_redraw()
 	if self.rule_hint_bar != null and self.rule_hint_lbl != null:
 		if stage == 0:
-			self.rule_hint_bar.add_theme_stylebox_override("panel", self._make_pill_style(ACCENT_SOFT, 14, false))
-			self.rule_hint_lbl.text = "1色に1匹 ・ 3方向の直線に1匹ずつ"
-			self.rule_hint_lbl.add_theme_color_override("font_color", TEXT_MUTED)
+			if self.current_mode == GameMode.TUTORIAL and self.tutorial_step == 4:
+				self.rule_hint_bar.add_theme_stylebox_override("panel", self._make_pill_style(CARD_COLOR, 14, false, ACCENT_TEAL, 2))
+				self.rule_hint_lbl.text = "④ いい調子！あと3匹、同じように見つけてクリアしよう！"
+				self.rule_hint_lbl.add_theme_color_override("font_color", TEXT_DARK)
+			else:
+				self.rule_hint_bar.add_theme_stylebox_override("panel", self._make_pill_style(ACCENT_SOFT, 14, false))
+				self.rule_hint_lbl.text = "1色に1匹 ・ 3方向の直線に1匹ずつ"
+				self.rule_hint_lbl.add_theme_color_override("font_color", TEXT_MUTED)
 		elif stage == 1:
 			self.rule_hint_bar.add_theme_stylebox_override("panel", self._make_pill_style(CARD_COLOR, 14, false, Color("#E8A838"), 2))
 			self.rule_hint_lbl.text = "%s（もう1回でくわしく）" % [message]
@@ -2455,6 +2598,8 @@ func _on_undo_pressed() -> void:
 
 
 func _on_toggle_auto_x() -> void:
+	if self.current_mode == GameMode.TUTORIAL and self.tutorial_step > 0 and self.tutorial_step < 4:
+		return
 	var next_val: bool = not self.hex_board_view.auto_x_enabled
 	self.hex_board_view.auto_x_enabled = next_val
 	self.stats.set_setting("auto_x", next_val)
@@ -2478,6 +2623,15 @@ func _refresh_auto_x_button() -> void:
 
 func _on_puzzle_solved() -> void:
 	self.timer_running = false
+	if self.current_mode == GameMode.TUTORIAL:
+		self.tutorial_step = 0
+		self.stats.set_setting("seen_howto", true)
+		self.hex_board_view.auto_x_enabled = bool(self.stats.get_setting("auto_x", false))
+		await self.get_tree().create_timer(0.85).timeout
+		if self.current_screen != Screen.GAME or self.is_generating or not self.hex_board_view.is_solved:
+			return
+		self._show_tutorial_clear_modal()
+		return
 	self.has_session_for_current_board = false
 	self.stats.clear_session()
 	var previous_medal_progress: Dictionary[String, int] = self.stats.get_medal_progress()
@@ -2643,13 +2797,13 @@ func _show_howto_modal() -> void:
 		d_lbl.add_theme_color_override("font_color", TEXT_MUTED)
 		tvbox.add_child(d_lbl)
 	var try_btn: Button = Button.new()
-	try_btn.text = "入門（幅5）を遊んでみる"
+	try_btn.text = "チュートリアルをやってみる（約30秒）"
 	try_btn.custom_minimum_size = Vector2(0, 50)
 	try_btn.add_theme_font_size_override("font_size", 16)
 	self._style_button(try_btn, ACCENT_TEAL, Color.WHITE, 16)
 	try_btn.pressed.connect(func() -> void:
 		self.sfx.play("ui_click")
-		self._start_free_game(2))
+		self._start_tutorial_game())
 	vbox.add_child(try_btn)
 	var close_btn: Button = Button.new()
 	close_btn.text = "とじる"
@@ -2722,6 +2876,42 @@ func _draw_howto_illustration(c: Control, step_id: int) -> void:
 		var ro: PackedVector2Array = rp.duplicate()
 		ro.append(rp[0])
 		c.draw_polyline(ro, Color("#4D443F"), 1.6, true)
+
+
+func _show_tutorial_clear_modal() -> void:
+	var vbox: VBoxContainer = self._create_modal_shell("チュートリアル クリア！", false)
+	var msg_lbl: Label = Label.new()
+	msg_lbl.text = "モグラの探し方はバッチリ！\nさっそくハニカム草原を冒険しよう！"
+	msg_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	msg_lbl.add_theme_font_size_override("font_size", 16)
+	msg_lbl.add_theme_color_override("font_color", TEXT_DARK)
+	vbox.add_child(msg_lbl)
+	var tip_panel: PanelContainer = PanelContainer.new()
+	tip_panel.add_theme_stylebox_override("panel", self._make_pill_style(CARD_COLOR, 16, false))
+	vbox.add_child(tip_panel)
+	var tip_lbl: Label = Label.new()
+	tip_lbl.text = "こまったときは盤面上の\n回転ボタン・メモ・ヒントも使ってみてね！"
+	tip_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	tip_lbl.add_theme_font_size_override("font_size", 14)
+	tip_lbl.add_theme_color_override("font_color", TEXT_MUTED)
+	tip_panel.add_child(tip_lbl)
+	var stage_btn: Button = Button.new()
+	stage_btn.text = "Stage 1 をあそぶ"
+	stage_btn.custom_minimum_size = Vector2(0, 54)
+	stage_btn.add_theme_font_size_override("font_size", 18)
+	self._style_button(stage_btn, ACCENT_TEAL, Color.WHITE, 18)
+	stage_btn.pressed.connect(func() -> void:
+		self.sfx.play("ui_click")
+		self._start_stage_game(1))
+	vbox.add_child(stage_btn)
+	var home_btn: Button = Button.new()
+	home_btn.text = "タイトルへもどる"
+	home_btn.custom_minimum_size = Vector2(0, 46)
+	self._style_button(home_btn, ACCENT_SOFT, TEXT_DARK, 16)
+	home_btn.pressed.connect(func() -> void:
+		self.sfx.play("ui_click")
+		self._go_to_title())
+	vbox.add_child(home_btn)
 
 
 func _show_clear_modal(summary: Dictionary) -> void:

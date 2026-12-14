@@ -9,6 +9,7 @@ signal board_rotation_changed(rotation_step: int)
 signal memo_mode_changed(enabled: bool)
 signal progress_changed
 signal hint_state_changed(stage: int, message: String)
+signal tutorial_step_progressed
 signal sfx_requested(sfx_name: String, pitch_jitter: float)
 signal sfx_pitched_requested(sfx_name: String, pitch: float)
 
@@ -97,6 +98,9 @@ var hint_target_set: Dictionary = {}
 var hint_outline_cells: Array[int] = []
 var hint_target_cells: Array[int] = []
 var hint_target_action: String = "cross"
+var tutorial_guard_active: bool = false
+var tutorial_allowed_cells: Dictionary = {}
+var tutorial_allowed_action: String = ""
 var pointer_down: bool = false
 var pointer_start_pos: Vector2 = Vector2.ZERO
 var last_drag_pos: Vector2 = Vector2.ZERO
@@ -213,6 +217,8 @@ func toggle_memo_mode() -> bool:
 
 
 func set_memo_mode(enabled: bool) -> void:
+	if enabled and self.tutorial_guard_active:
+		return
 	if self.memo_mode == enabled:
 		return
 	self.pointer_down = false
@@ -394,6 +400,9 @@ func setup_board(puzzle: Dictionary) -> void:
 	self.hint_outline_cells.clear()
 	self.hint_target_cells.clear()
 	self.hint_target_action = "cross"
+	self.tutorial_guard_active = false
+	self.tutorial_allowed_cells.clear()
+	self.tutorial_allowed_action = ""
 	self.undo_stack.clear()
 	self.domino_sfx_queue.clear()
 	self.particles.clear()
@@ -422,6 +431,45 @@ func setup_board(puzzle: Dictionary) -> void:
 	self._mark_all_dirty()
 
 
+func set_tutorial_guide(guard_active: bool, focus_cells: Array, target_cells: Array, action: String, message: String) -> void:
+	self.tutorial_guard_active = guard_active
+	self.tutorial_allowed_cells.clear()
+	self.tutorial_allowed_action = action if guard_active else ""
+	if guard_active:
+		for cid_var in target_cells:
+			self.tutorial_allowed_cells[int(cid_var)] = true
+		self.active_hint = {
+			"kind": "tutorial",
+			"focus_cells": focus_cells,
+			"outline_cells": focus_cells,
+			"target_cells": target_cells,
+			"target_action": action,
+			"msg_stage1": message,
+			"msg_stage2": message
+		}
+		self.hint_stage = 2
+		self._rebuild_hint_lookup_sets()
+		self.hint_state_changed.emit(2, message)
+	else:
+		self.clear_hint(false)
+	self._mark_all_dirty()
+
+
+func clear_tutorial_guide() -> void:
+	self.tutorial_guard_active = false
+	self.tutorial_allowed_cells.clear()
+	self.tutorial_allowed_action = ""
+	self.clear_hint(false)
+
+
+func _is_tutorial_action_allowed(cid: int, action: String) -> bool:
+	if not self.tutorial_guard_active:
+		return true
+	if self.tutorial_allowed_action != "" and self.tutorial_allowed_action != action:
+		return false
+	return self.tutorial_allowed_cells.has(cid)
+
+
 func clear_hint(play_sfx: bool = false) -> void:
 	if self.hint_stage == 0 and self.active_hint.is_empty():
 		return
@@ -432,6 +480,9 @@ func clear_hint(play_sfx: bool = false) -> void:
 	self.hint_outline_cells.clear()
 	self.hint_target_cells.clear()
 	self.hint_target_action = "cross"
+	self.tutorial_guard_active = false
+	self.tutorial_allowed_cells.clear()
+	self.tutorial_allowed_action = ""
 	if play_sfx:
 		self.sfx_requested.emit("ui_click", 0.04)
 	self.hint_state_changed.emit(0, "")
@@ -946,7 +997,7 @@ func _process(delta: float) -> void:
 			self.memo_afterimage_cells.clear()
 		need_dynamic = true
 	if self.pointer_down and not self.memo_mode and not self.is_dragging and not self.long_press_triggered and not self.is_solved and not self.is_input_locked:
-		if self.active_cell >= 0 and self.states[self.active_cell] != CellState.WRONG_CROSS:
+		if self.active_cell >= 0 and self.states[self.active_cell] != CellState.WRONG_CROSS and self._is_tutorial_action_allowed(self.active_cell, "mole"):
 			self.press_elapsed += delta
 			if self.press_elapsed >= LONG_PRESS_VISUAL_START:
 				need_dynamic = true
@@ -1053,6 +1104,8 @@ func _gui_input(event: InputEvent) -> void:
 						self.undo_stack.append(self.current_stroke_undo)
 						self._emit_region_status()
 						self.progress_changed.emit()
+						if self.tutorial_guard_active:
+							self.tutorial_step_progressed.emit()
 					self.pointer_down = false
 					self.is_dragging = false
 					self.active_cell = -1
@@ -1104,7 +1157,13 @@ func _trigger_memo_tap(cid: int) -> void:
 
 
 func _trigger_tap(cid: int) -> void:
-	self.clear_hint(false)
+	if not self._is_tutorial_action_allowed(cid, "cross"):
+		self.cell_bounce_v[cid] = 5.0
+		self.sfx_requested.emit("ui_click", 0.05)
+		self._mark_all_dirty()
+		return
+	if not self.tutorial_guard_active:
+		self.clear_hint(false)
 	var cur: CellState.Type = self.states[cid]
 	if cur == CellState.MOLE or cur == CellState.WRONG_CROSS:
 		self.cell_bounce_v[cid] = 6.5
@@ -1126,6 +1185,8 @@ func _trigger_tap(cid: int) -> void:
 		self.sfx_requested.emit("erase_cross", 0.05)
 	self._emit_region_status()
 	self.progress_changed.emit()
+	if self.tutorial_guard_active:
+		self.tutorial_step_progressed.emit()
 	self._mark_all_dirty()
 
 
@@ -1149,8 +1210,11 @@ func _apply_drag_to_cell(cid: int) -> void:
 	var cur: CellState.Type = self.states[cid]
 	if cur == CellState.MOLE or cur == CellState.WRONG_CROSS:
 		return
+	if not self._is_tutorial_action_allowed(cid, "cross"):
+		return
 	if cur != self.drag_target_state:
-		self.clear_hint(false)
+		if not self.tutorial_guard_active:
+			self.clear_hint(false)
 		self.current_stroke_undo.append({"cid": cid, "prev": cur})
 		self.states[cid] = self.drag_target_state
 		self.cell_reveal_delay[cid] = 0.0
@@ -1169,7 +1233,13 @@ func _apply_drag_to_cell(cid: int) -> void:
 
 
 func _trigger_long_press(cid: int) -> void:
-	self.clear_hint(false)
+	if not self._is_tutorial_action_allowed(cid, "mole"):
+		self.cell_bounce_v[cid] = 5.0
+		self.sfx_requested.emit("ui_click", 0.05)
+		self._mark_all_dirty()
+		return
+	if not self.tutorial_guard_active:
+		self.clear_hint(false)
 	var cur: CellState.Type = self.states[cid]
 	if cur == CellState.WRONG_CROSS:
 		return
@@ -1243,11 +1313,13 @@ func _trigger_long_press(cid: int) -> void:
 	self._check_win()
 	if not self.is_solved:
 		self.progress_changed.emit()
+		if self.tutorial_guard_active:
+			self.tutorial_step_progressed.emit()
 	self._mark_all_dirty()
 
 
 func undo() -> bool:
-	if self.undo_stack.is_empty() or self.is_solved:
+	if self.undo_stack.is_empty() or self.is_solved or self.tutorial_guard_active:
 		return false
 	self.clear_hint(false)
 	var changes: Array = self.undo_stack.pop_back()
@@ -1272,7 +1344,7 @@ func undo() -> bool:
 
 
 func clear_normal_crosses() -> bool:
-	if self.is_solved or self.coords.is_empty():
+	if self.is_solved or self.coords.is_empty() or self.tutorial_guard_active:
 		return false
 	var changes: Array = []
 	for i in range(0, self.coords.size()):

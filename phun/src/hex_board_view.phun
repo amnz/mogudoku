@@ -26,6 +26,9 @@ class HexBoardView extends Control
     #[Signal('stage: int', 'message: string')]
     public Signal $hint_state_changed;
 
+    #[Signal]
+    public Signal $tutorial_step_progressed;
+
     #[Signal('sfx_name: string', 'pitch_jitter: float')]
     public Signal $sfx_requested;
 
@@ -273,6 +276,11 @@ class HexBoardView extends Control
     public GDArray|array $hint_target_cells = [];
     public string $hint_target_action = 'cross';
 
+    // Interactive tutorial input guard (restricts cells/actions during guided steps 1..3)
+    public bool $tutorial_guard_active = false;
+    public GDDictionary|array $tutorial_allowed_cells = [];
+    public string $tutorial_allowed_action = ''; // 'mole' | 'cross' | ''
+
     public bool $pointer_down = false;
     public Vector2 $pointer_start_pos = Vector2::ZERO;
     public Vector2 $last_drag_pos = Vector2::ZERO;
@@ -424,6 +432,9 @@ class HexBoardView extends Control
 
     public function set_memo_mode(bool $enabled): void
     {
+        if ($enabled && $this->tutorial_guard_active) {
+            return;
+        }
         if ($this->memo_mode === $enabled) {
             return;
         }
@@ -667,6 +678,9 @@ class HexBoardView extends Control
         $this->hint_outline_cells->clear();
         $this->hint_target_cells->clear();
         $this->hint_target_action = 'cross';
+        $this->tutorial_guard_active = false;
+        $this->tutorial_allowed_cells->clear();
+        $this->tutorial_allowed_action = '';
 
         $this->undo_stack->clear();
         $this->domino_sfx_queue->clear();
@@ -700,6 +714,52 @@ class HexBoardView extends Control
     // =========================================================================
     // 2-STAGE LOGICAL HINT ENGINE
     // =========================================================================
+    public function set_tutorial_guide(bool $guard_active, GDArray $focus_cells, GDArray $target_cells, string $action, string $message): void
+    {
+        $this->tutorial_guard_active = $guard_active;
+        $this->tutorial_allowed_cells->clear();
+        $this->tutorial_allowed_action = $guard_active ? $action : '';
+        if ($guard_active) {
+            foreach ($target_cells as $cid_var) {
+                $this->tutorial_allowed_cells[(int) $cid_var] = true;
+            }
+            $this->active_hint = dict([
+                'kind' => 'tutorial',
+                'focus_cells' => $focus_cells,
+                'outline_cells' => $focus_cells,
+                'target_cells' => $target_cells,
+                'target_action' => $action,
+                'msg_stage1' => $message,
+                'msg_stage2' => $message,
+            ]);
+            $this->hint_stage = 2;
+            $this->_rebuild_hint_lookup_sets();
+            $this->hint_state_changed->emit(2, $message);
+        } else {
+            $this->clear_hint(false);
+        }
+        $this->_mark_all_dirty();
+    }
+
+    public function clear_tutorial_guide(): void
+    {
+        $this->tutorial_guard_active = false;
+        $this->tutorial_allowed_cells->clear();
+        $this->tutorial_allowed_action = '';
+        $this->clear_hint(false);
+    }
+
+    private function _is_tutorial_action_allowed(int $cid, string $action): bool
+    {
+        if (!$this->tutorial_guard_active) {
+            return true;
+        }
+        if ($this->tutorial_allowed_action !== '' && $this->tutorial_allowed_action !== $action) {
+            return false;
+        }
+        return $this->tutorial_allowed_cells->has($cid);
+    }
+
     public function clear_hint(bool $play_sfx = false): void
     {
         if ($this->hint_stage === 0 && $this->active_hint->is_empty()) {
@@ -712,6 +772,9 @@ class HexBoardView extends Control
         $this->hint_outline_cells->clear();
         $this->hint_target_cells->clear();
         $this->hint_target_action = 'cross';
+        $this->tutorial_guard_active = false;
+        $this->tutorial_allowed_cells->clear();
+        $this->tutorial_allowed_action = '';
         if ($play_sfx) {
             $this->sfx_requested->emit('ui_click', 0.04);
         }
@@ -1469,7 +1532,11 @@ class HexBoardView extends Control
         }
 
         if ($this->pointer_down && !$this->memo_mode && !$this->is_dragging && !$this->long_press_triggered && !$this->is_solved && !$this->is_input_locked) {
-            if ($this->active_cell >= 0 && $this->states[$this->active_cell] !== CellState::WRONG_CROSS) {
+            if (
+                $this->active_cell >= 0
+                && $this->states[$this->active_cell] !== CellState::WRONG_CROSS
+                && $this->_is_tutorial_action_allowed($this->active_cell, 'mole')
+            ) {
                 $this->press_elapsed += $delta;
                 if ($this->press_elapsed >= self::LONG_PRESS_VISUAL_START) {
                     $need_dynamic = true;
@@ -1610,6 +1677,9 @@ class HexBoardView extends Control
                             $this->undo_stack->append($this->current_stroke_undo);
                             $this->_emit_region_status();
                             $this->progress_changed->emit();
+                            if ($this->tutorial_guard_active) {
+                                $this->tutorial_step_progressed->emit();
+                            }
                         }
                         $this->pointer_down = false;
                         $this->is_dragging = false;
@@ -1681,7 +1751,15 @@ class HexBoardView extends Control
 
     private function _trigger_tap(int $cid): void
     {
-        $this->clear_hint(false);
+        if (!$this->_is_tutorial_action_allowed($cid, 'cross')) {
+            $this->cell_bounce_v[$cid] = 5.0;
+            $this->sfx_requested->emit('ui_click', 0.05);
+            $this->_mark_all_dirty();
+            return;
+        }
+        if (!$this->tutorial_guard_active) {
+            $this->clear_hint(false);
+        }
         /** @var CellState $cur */
         $cur = $this->states[$cid];
         if ($cur === CellState::MOLE || $cur === CellState::WRONG_CROSS) {
@@ -1706,6 +1784,9 @@ class HexBoardView extends Control
         }
         $this->_emit_region_status();
         $this->progress_changed->emit();
+        if ($this->tutorial_guard_active) {
+            $this->tutorial_step_progressed->emit();
+        }
         $this->_mark_all_dirty();
     }
 
@@ -1736,8 +1817,13 @@ class HexBoardView extends Control
         if ($cur === CellState::MOLE || $cur === CellState::WRONG_CROSS) {
             return;
         }
+        if (!$this->_is_tutorial_action_allowed($cid, 'cross')) {
+            return;
+        }
         if ($cur !== $this->drag_target_state) {
-            $this->clear_hint(false);
+            if (!$this->tutorial_guard_active) {
+                $this->clear_hint(false);
+            }
             $this->current_stroke_undo->append(dict(['cid' => $cid, 'prev' => $cur]));
             $this->states[$cid] = $this->drag_target_state;
             $this->cell_reveal_delay[$cid] = 0.0;
@@ -1759,7 +1845,15 @@ class HexBoardView extends Control
 
     private function _trigger_long_press(int $cid): void
     {
-        $this->clear_hint(false);
+        if (!$this->_is_tutorial_action_allowed($cid, 'mole')) {
+            $this->cell_bounce_v[$cid] = 5.0;
+            $this->sfx_requested->emit('ui_click', 0.05);
+            $this->_mark_all_dirty();
+            return;
+        }
+        if (!$this->tutorial_guard_active) {
+            $this->clear_hint(false);
+        }
         /** @var CellState $cur */
         $cur = $this->states[$cid];
         if ($cur === CellState::WRONG_CROSS) {
@@ -1856,13 +1950,16 @@ class HexBoardView extends Control
         $this->_check_win();
         if (!$this->is_solved) {
             $this->progress_changed->emit();
+            if ($this->tutorial_guard_active) {
+                $this->tutorial_step_progressed->emit();
+            }
         }
         $this->_mark_all_dirty();
     }
 
     public function undo(): bool
     {
-        if ($this->undo_stack->is_empty() || $this->is_solved) {
+        if ($this->undo_stack->is_empty() || $this->is_solved || $this->tutorial_guard_active) {
             return false;
         }
         $this->clear_hint(false);
@@ -1892,7 +1989,7 @@ class HexBoardView extends Control
 
     public function clear_normal_crosses(): bool
     {
-        if ($this->is_solved || $this->coords->is_empty()) {
+        if ($this->is_solved || $this->coords->is_empty() || $this->tutorial_guard_active) {
             return false;
         }
         /** @var GDArray $changes */
