@@ -8,6 +8,7 @@ signal puzzle_solved
 signal board_rotation_changed(rotation_step: int)
 signal memo_mode_changed(enabled: bool)
 signal progress_changed
+signal hint_state_changed(stage: int, message: String)
 signal sfx_requested(sfx_name: String, pitch_jitter: float)
 signal sfx_pitched_requested(sfx_name: String, pitch: float)
 
@@ -89,6 +90,13 @@ var memo_mode: bool = false
 var memo_cells: Array[bool] = []
 var memo_afterimage_cells: Array[int] = []
 var memo_afterimage_timer: float = 0.0
+var hint_stage: int = 0
+var active_hint: Dictionary = {}
+var hint_focus_set: Dictionary = {}
+var hint_target_set: Dictionary = {}
+var hint_outline_cells: Array[int] = []
+var hint_target_cells: Array[int] = []
+var hint_target_action: String = "cross"
 var pointer_down: bool = false
 var pointer_start_pos: Vector2 = Vector2.ZERO
 var last_drag_pos: Vector2 = Vector2.ZERO
@@ -223,6 +231,7 @@ func set_memo_mode(enabled: bool) -> void:
 	else:
 		self.memo_afterimage_cells.clear()
 		self.memo_afterimage_timer = 0.0
+		self.clear_hint(false)
 	self.memo_mode = enabled
 	self.sfx_requested.emit("ui_click", 0.04)
 	self.memo_mode_changed.emit(self.memo_mode)
@@ -378,6 +387,13 @@ func setup_board(puzzle: Dictionary) -> void:
 	self.memo_cells.fill(false)
 	self.memo_afterimage_cells.clear()
 	self.memo_afterimage_timer = 0.0
+	self.hint_stage = 0
+	self.active_hint = {}
+	self.hint_focus_set.clear()
+	self.hint_target_set.clear()
+	self.hint_outline_cells.clear()
+	self.hint_target_cells.clear()
+	self.hint_target_action = "cross"
 	self.undo_stack.clear()
 	self.domino_sfx_queue.clear()
 	self.particles.clear()
@@ -401,8 +417,291 @@ func setup_board(puzzle: Dictionary) -> void:
 	self._rebuild_geometry_cache()
 	self.board_rotation_changed.emit(self.rotation_step)
 	self.memo_mode_changed.emit(false)
+	self.hint_state_changed.emit(0, "")
 	self._emit_region_status()
 	self._mark_all_dirty()
+
+
+func clear_hint(play_sfx: bool = false) -> void:
+	if self.hint_stage == 0 and self.active_hint.is_empty():
+		return
+	self.hint_stage = 0
+	self.active_hint = {}
+	self.hint_focus_set.clear()
+	self.hint_target_set.clear()
+	self.hint_outline_cells.clear()
+	self.hint_target_cells.clear()
+	self.hint_target_action = "cross"
+	if play_sfx:
+		self.sfx_requested.emit("ui_click", 0.04)
+	self.hint_state_changed.emit(0, "")
+	self._mark_all_dirty()
+
+
+func show_hint_stage1(hint: Dictionary) -> void:
+	if hint.is_empty() or self.is_solved or self.coords.is_empty():
+		return
+	if self.memo_mode:
+		self.set_memo_mode(false)
+	self.active_hint = hint
+	self.hint_stage = 1
+	self._rebuild_hint_lookup_sets()
+	self.sfx_pitched_requested.emit("ui_click", 1.12)
+	self.hint_state_changed.emit(1, str(hint.get("msg_stage1", "")))
+	self._mark_all_dirty()
+
+
+func advance_hint_to_stage2() -> void:
+	if self.hint_stage != 1 or self.active_hint.is_empty():
+		return
+	self.hint_stage = 2
+	self.sfx_pitched_requested.emit("ui_click", 1.24)
+	self.hint_state_changed.emit(2, str(self.active_hint.get("msg_stage2", "")))
+	self._mark_all_dirty()
+
+
+func _rebuild_hint_lookup_sets() -> void:
+	self.hint_focus_set.clear()
+	self.hint_target_set.clear()
+	self.hint_outline_cells.clear()
+	self.hint_target_cells.clear()
+	self.hint_target_action = str(self.active_hint.get("target_action", "cross"))
+	if typeof(self.active_hint.get("focus_cells", null)) == TYPE_ARRAY:
+		var fc: Array = self.active_hint["focus_cells"]
+		for cid_var in fc:
+			self.hint_focus_set[int(cid_var)] = true
+	if typeof(self.active_hint.get("outline_cells", null)) == TYPE_ARRAY:
+		var oc: Array = self.active_hint["outline_cells"]
+		for cid_var in oc:
+			self.hint_outline_cells.append(int(cid_var))
+	if typeof(self.active_hint.get("target_cells", null)) == TYPE_ARRAY:
+		var tc: Array = self.active_hint["target_cells"]
+		for cid_var in tc:
+			var cid: int = int(cid_var)
+			self.hint_target_set[cid] = true
+			self.hint_target_cells.append(cid)
+
+
+func compute_next_hint() -> Dictionary:
+	var m: int = self.coords.size()
+	if self.is_solved or m == 0:
+		return {}
+	var d: int = self.num_moles
+	var r_rad: int = self.hex_radius
+	var reg_groups: Array = []
+	for _i in range(0, d):
+		reg_groups.append([])
+	var axes: Array = []
+	for _ax in range(0, 3):
+		var ax_lines: Array = []
+		for _li in range(0, d):
+			ax_lines.append([])
+		axes.append(ax_lines)
+	var axis_cell_line: Array = []
+	for _ax in range(0, 3):
+		var lut: Array[int] = []
+		lut.resize(m)
+		lut.fill(0)
+		axis_cell_line.append(lut)
+	for cid in range(0, m):
+		var rid: int = int(self.regions[cid])
+		if rid >= 0 and rid < d:
+			reg_groups[rid].append(cid)
+		var v: Vector2i = self.coords[cid]
+		var lq: int = int(v.x) + r_rad
+		var lr: int = int(v.y) + r_rad
+		var ls: int = -int(v.x) - int(v.y) + r_rad
+		axes[0][lq].append(cid)
+		axes[1][lr].append(cid)
+		axes[2][ls].append(cid)
+		axis_cell_line[0][cid] = lq
+		axis_cell_line[1][cid] = lr
+		axis_cell_line[2][cid] = ls
+	var wrong_crossed: Array[int] = []
+	for sol_var in self.solution_set.keys():
+		var scid: int = int(sol_var)
+		if scid >= 0 and scid < m and self.states[scid] == CellState.CROSS:
+			wrong_crossed.append(scid)
+	if not wrong_crossed.is_empty():
+		var wcid: int = int(wrong_crossed[0])
+		var wrid: int = int(self.regions[wcid])
+		var focus: Array = reg_groups[wrid].duplicate()
+		return {
+			"kind": "wrong_cross",
+			"focus_cells": focus,
+			"outline_cells": focus,
+			"target_cells": [wcid],
+			"target_action": "uncross",
+			"msg_stage1": "この色エリア、草をふみすぎているマスがあるかも…",
+			"msg_stage2": "点滅マスにモグラがいるよ！タップで草をもどそう"
+		}
+	for cid in range(0, m):
+		if self.states[cid] != CellState.MOLE:
+			continue
+		var elim: Array[int] = []
+		for j in range(0, m):
+			if j != cid and self.states[j] == CellState.EMPTY and self._cells_share_constraint(cid, j):
+				elim.append(j)
+		if not elim.is_empty():
+			return {
+				"kind": "trivial_cross",
+				"focus_cells": [cid],
+				"outline_cells": [cid],
+				"target_cells": elim,
+				"target_action": "cross",
+				"msg_stage1": "見つけたモグラのまわりを整理できそうだよ！",
+				"msg_stage2": "モグラと同じ列・色の点滅マスは草をふめるよ"
+			}
+	var all_groups: Array = []
+	var group_is_region: Array[bool] = []
+	for r in range(0, d):
+		all_groups.append(reg_groups[r])
+		group_is_region.append(true)
+	for ax in range(0, 3):
+		for li in range(0, d):
+			all_groups.append(axes[ax][li])
+			group_is_region.append(false)
+	var group_count: int = all_groups.size()
+	var group_solved: Array[bool] = []
+	group_solved.resize(group_count)
+	group_solved.fill(false)
+	for gi in range(0, group_count):
+		for c_var in all_groups[gi]:
+			if self.states[int(c_var)] == CellState.MOLE:
+				group_solved[gi] = true
+				break
+	for gi in range(0, group_count):
+		if group_solved[gi]:
+			continue
+		var cands: Array[int] = []
+		for c_var in all_groups[gi]:
+			var cid: int = int(c_var)
+			if self.states[cid] == CellState.EMPTY:
+				cands.append(cid)
+		if cands.size() == 1:
+			var is_reg: bool = bool(group_is_region[gi])
+			var focus: Array = all_groups[gi].duplicate()
+			return {
+				"kind": "single_region" if is_reg else "single_line",
+				"focus_cells": focus,
+				"outline_cells": focus,
+				"target_cells": cands,
+				"target_action": "mole",
+				"msg_stage1": "この色エリアに注目してみよう！" if is_reg else "この1列に注目してみよう！",
+				"msg_stage2": "この色エリアは残り1マス！長押しで引っこ抜こう" if is_reg else "この1列は残り1マス！長押しで引っこ抜こう"
+			}
+	var best_cc_cand_cnt: int = 9999
+	var best_cc: Dictionary = {}
+	for gi in range(0, group_count):
+		if group_solved[gi]:
+			continue
+		var cands: Array[int] = []
+		for c_var in all_groups[gi]:
+			var cid: int = int(c_var)
+			if self.states[cid] == CellState.EMPTY:
+				cands.append(cid)
+		if cands.size() < 2 or cands.size() >= best_cc_cand_cnt:
+			continue
+		var targets: Array[int] = []
+		for t in range(0, m):
+			if self.states[t] != CellState.EMPTY or cands.has(t):
+				continue
+			var all_hit: bool = true
+			for c_var: int in cands:
+				if not self._cells_share_constraint(int(c_var), t):
+					all_hit = false
+					break
+			if all_hit:
+				targets.append(t)
+		if not targets.is_empty():
+			var is_reg: bool = bool(group_is_region[gi])
+			var focus: Array = all_groups[gi].duplicate()
+			best_cc_cand_cnt = cands.size()
+			best_cc = {
+				"kind": "common_conflict",
+				"focus_cells": focus,
+				"outline_cells": cands,
+				"target_cells": targets,
+				"target_action": "cross",
+				"msg_stage1": "この色エリアの残りマスに注目してみよう！" if is_reg else "この1列の残りマスに注目してみよう！",
+				"msg_stage2": "白枠のどこに置いても点滅マスは草をふめるよ"
+			}
+			if best_cc_cand_cnt == 2 and is_reg:
+				break
+	if not best_cc.is_empty():
+		return best_cc
+	for ax_idx in range(0, 3):
+		var ax_lines: Array = axes[ax_idx]
+		var lut: Array = axis_cell_line[ax_idx]
+		var cand_regs: Array = []
+		for r in range(0, d):
+			if group_solved[r]:
+				continue
+			var lset: Array[int] = []
+			for c_var in reg_groups[r]:
+				var cid: int = int(c_var)
+				if self.states[cid] == CellState.EMPTY:
+					var li: int = int(lut[cid])
+					if not lset.has(li):
+						lset.append(li)
+			if not lset.is_empty() and lset.size() <= 2:
+				cand_regs.append({"r": r, "lines": lset})
+		for i in range(0, cand_regs.size()):
+			for j in range(i + 1, cand_regs.size()):
+				var r1: int = int(cand_regs[i]["r"])
+				var r2: int = int(cand_regs[j]["r"])
+				var union: Array = cand_regs[i]["lines"].duplicate()
+				for li_var in cand_regs[j]["lines"]:
+					var li: int = int(li_var)
+					if not union.has(li):
+						union.append(li)
+				if union.size() == 2:
+					var targets: Array[int] = []
+					var focus: Array[int] = []
+					var outlines: Array[int] = []
+					for c_var in reg_groups[r1]:
+						var cid: int = int(c_var)
+						focus.append(cid)
+						if self.states[cid] == CellState.EMPTY:
+							outlines.append(cid)
+					for c_var in reg_groups[r2]:
+						var cid: int = int(c_var)
+						focus.append(cid)
+						if self.states[cid] == CellState.EMPTY:
+							outlines.append(cid)
+					for li_var in union:
+						var li: int = int(li_var)
+						for c_var in ax_lines[li]:
+							var cid: int = int(c_var)
+							if not focus.has(cid):
+								focus.append(cid)
+							if self.states[cid] == CellState.EMPTY and int(self.regions[cid]) != r1 and int(self.regions[cid]) != r2:
+								targets.append(cid)
+					if not targets.is_empty():
+						return {
+							"kind": "pair_elim",
+							"focus_cells": focus,
+							"outline_cells": outlines,
+							"target_cells": targets,
+							"target_action": "cross",
+							"msg_stage1": "この2つの色エリアと2本の列に注目してみよう！",
+							"msg_stage2": "この2色はこの2列でうまるから点滅マスは草をふめるよ"
+						}
+	for sol_var in self.solution_set.keys():
+		var scid: int = int(sol_var)
+		if scid >= 0 and scid < m and self.states[scid] != CellState.MOLE:
+			var srid: int = int(self.regions[scid])
+			var focus: Array = reg_groups[srid].duplicate()
+			return {
+				"kind": "fallback_mole",
+				"focus_cells": focus,
+				"outline_cells": focus,
+				"target_cells": [scid],
+				"target_action": "mole",
+				"msg_stage1": "この色エリアに注目してみよう！",
+				"msg_stage2": "点滅マスにモグラがかくれているよ！"
+			}
+	return {}
 
 
 static func _cell_state_to_int(st: CellState.Type) -> int:
@@ -613,7 +912,7 @@ func _process(delta: float) -> void:
 		self._update_rotated_centers()
 		need_terrain = true
 		need_dynamic = true
-	if self._has_any_mole() or self._has_any_conflict():
+	if self._has_any_mole() or self._has_any_conflict() or self.hint_stage > 0:
 		need_dynamic = true
 	if self.wrong_flash_timer > 0.0:
 		self.wrong_flash_timer -= delta
@@ -805,6 +1104,7 @@ func _trigger_memo_tap(cid: int) -> void:
 
 
 func _trigger_tap(cid: int) -> void:
+	self.clear_hint(false)
 	var cur: CellState.Type = self.states[cid]
 	if cur == CellState.MOLE or cur == CellState.WRONG_CROSS:
 		self.cell_bounce_v[cid] = 6.5
@@ -850,6 +1150,7 @@ func _apply_drag_to_cell(cid: int) -> void:
 	if cur == CellState.MOLE or cur == CellState.WRONG_CROSS:
 		return
 	if cur != self.drag_target_state:
+		self.clear_hint(false)
 		self.current_stroke_undo.append({"cid": cid, "prev": cur})
 		self.states[cid] = self.drag_target_state
 		self.cell_reveal_delay[cid] = 0.0
@@ -868,6 +1169,7 @@ func _apply_drag_to_cell(cid: int) -> void:
 
 
 func _trigger_long_press(cid: int) -> void:
+	self.clear_hint(false)
 	var cur: CellState.Type = self.states[cid]
 	if cur == CellState.WRONG_CROSS:
 		return
@@ -947,6 +1249,7 @@ func _trigger_long_press(cid: int) -> void:
 func undo() -> bool:
 	if self.undo_stack.is_empty() or self.is_solved:
 		return false
+	self.clear_hint(false)
 	var changes: Array = self.undo_stack.pop_back()
 	self.domino_sfx_queue.clear()
 	var i: int = changes.size() - 1
@@ -979,6 +1282,7 @@ func clear_normal_crosses() -> bool:
 			self.cell_reveal_delay[i] = 0.0
 	if changes.is_empty():
 		return false
+	self.clear_hint(false)
 	self.domino_sfx_queue.clear()
 	self.undo_stack.append(changes)
 	self.sfx_requested.emit("erase_cross", 0.04)
@@ -1315,7 +1619,7 @@ func _draw_terrain(c: Control) -> void:
 	c.draw_set_transform(self.cached_origin + Vector2(0.0, 4.0), self.board_angle, Vector2.ONE)
 	for li in range(0, self.cached_lip_polys.size()):
 		var lrid: int = int(self.cached_lip_rids[li]) % PALETTE.size()
-		var lip_col: Color = self.cached_dim_lip_cols[lrid] if self.memo_mode else self.cached_lip_cols[lrid]
+		var lip_col: Color = self.cached_dim_lip_cols[lrid] if self.memo_mode or self.hint_stage > 0 else self.cached_lip_cols[lrid]
 		c.draw_colored_polygon(self.cached_lip_polys[li], lip_col)
 	c.draw_set_transform(self.cached_origin, self.board_angle, Vector2.ONE)
 	var memo_hi_cells: Array[int] = []
@@ -1325,7 +1629,8 @@ func _draw_terrain(c: Control) -> void:
 		var is_trampled: bool = st == CellState.CROSS and float(self.cell_reveal_delay[i]) <= 0.0
 		var is_rock: bool = st == CellState.WRONG_CROSS
 		var is_memo_hi: bool = self.memo_mode and st == CellState.EMPTY and i < self.memo_cells.size() and bool(self.memo_cells[i])
-		var use_dim: bool = self.memo_mode and not is_memo_hi
+		var is_hint_lit: bool = self.hint_stage > 0 and (self.hint_focus_set.has(i) or self.hint_stage >= 2 and self.hint_target_set.has(i))
+		var use_dim: bool = self.memo_mode and not is_memo_hi or self.hint_stage > 0 and not is_hint_lit
 		if is_memo_hi:
 			memo_hi_cells.append(i)
 		var bv: PackedVector2Array = self.cached_bevel_verts[i]
@@ -1362,7 +1667,8 @@ func _draw_terrain(c: Control) -> void:
 		var is_trampled: bool = st == CellState.CROSS and float(self.cell_reveal_delay[i]) <= 0.0
 		var is_rock: bool = st == CellState.WRONG_CROSS
 		var is_memo_hi: bool = self.memo_mode and st == CellState.EMPTY and i < self.memo_cells.size() and bool(self.memo_cells[i])
-		var use_dim: bool = self.memo_mode and not is_memo_hi
+		var is_hint_lit: bool = self.hint_stage > 0 and (self.hint_focus_set.has(i) or self.hint_stage >= 2 and self.hint_target_set.has(i))
+		var use_dim: bool = self.memo_mode and not is_memo_hi or self.hint_stage > 0 and not is_hint_lit
 		if is_rock:
 			if self.wrong_flash_cell != i or self.wrong_flash_timer <= 0.0:
 				self._draw_buried_rock(c, center, tile_diam * 0.28 * sc)
@@ -1548,10 +1854,37 @@ func _draw_dynamic(c: Control) -> void:
 		var draw_pos: Vector2 = center + shake_offset + Vector2(0.0, jump_y)
 		c.draw_set_transform(draw_pos, idle_rot, Vector2(1.0 - breath, 1.0 + breath))
 		var dst: Rect2 = Rect2(Vector2(-draw_sz * 0.5, -draw_sz * 0.5), Vector2(draw_sz, draw_sz))
-		if self.memo_mode:
+		var mole_dimmed: bool = self.memo_mode or self.hint_stage > 0 and not self.hint_focus_set.has(i) and not (self.hint_stage >= 2 and self.hint_target_set.has(i))
+		if mole_dimmed:
 			c.draw_texture_rect(tex, dst, false, Color(0.84, 0.82, 0.80, 0.92))
 		else:
 			c.draw_texture_rect(tex, dst, false)
+		c.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	if self.hint_stage > 0:
+		var ring_w: float = maxf(2.6, h * 0.12)
+		var focus_pulse: float = 0.72 + 0.24 * sin(self.pulse_time * 3.8)
+		var target_pulse: float = 0.50 + 0.50 * sin(self.pulse_time * 6.2)
+		c.draw_set_transform(self.cached_origin, self.board_angle, Vector2.ONE)
+		var focus_ring_col: Color = Color(1.0, 1.0, 1.0, focus_pulse if self.hint_stage == 1 else 0.86)
+		var focus_glow_col: Color = Color(1.0, 1.0, 1.0, 0.14 * focus_pulse if self.hint_stage == 1 else 0.08)
+		for ocid_var: int in self.hint_outline_cells:
+			var ocid: int = int(ocid_var)
+			if ocid >= 0 and ocid < self.cached_memo_ring_polys.size():
+				if self.hint_stage >= 2 and self.hint_target_set.has(ocid):
+					continue
+				c.draw_colored_polygon(self.cached_fill_polys[ocid], focus_glow_col)
+				c.draw_polyline(self.cached_memo_ring_polys[ocid], focus_ring_col, ring_w, true)
+		if self.hint_stage >= 2:
+			var t_base: Color = Color("#F5B82E") if self.hint_target_action == "mole" else ERROR_COLOR if self.hint_target_action == "uncross" else Color("#E57E48")
+			var t_fill: Color = Color(t_base.r, t_base.g, t_base.b, 0.16 + 0.22 * target_pulse)
+			var t_ring: Color = Color(t_base.r, t_base.g, t_base.b, 0.78 + 0.22 * target_pulse)
+			var t_inner: Color = Color(1.0, 1.0, 1.0, 0.70 + 0.28 * target_pulse)
+			for tcid_var: int in self.hint_target_cells:
+				var tcid: int = int(tcid_var)
+				if tcid >= 0 and tcid < self.cached_memo_ring_polys.size():
+					c.draw_colored_polygon(self.cached_fill_polys[tcid], t_fill)
+					c.draw_polyline(self.cached_memo_ring_polys[tcid], t_ring, ring_w * 1.45, true)
+					c.draw_polyline(self.cached_memo_ring_polys[tcid], t_inner, maxf(1.6, ring_w * 0.55), true)
 		c.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	if self.memo_afterimage_timer > 0.0 and not self.memo_afterimage_cells.is_empty():
 		var ratio: float = clampf(self.memo_afterimage_timer / MEMO_AFTERIMAGE_DURATION, 0.0, 1.0)

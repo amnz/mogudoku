@@ -47,6 +47,8 @@ static func draw_icon(ctrl: Control, icon_name: String, color: Color) -> void:
 		_draw_flame(ctrl, c, s, color)
 	elif icon_name == "pencil":
 		_draw_pencil(ctrl, c, s, color)
+	elif icon_name == "bulb":
+		_draw_bulb(ctrl, c, s, color)
 
 
 static func _draw_round_line(ctrl: Control, a: Vector2, b: Vector2, col: Color, w: float) -> void:
@@ -288,3 +290,21 @@ static func _draw_pencil(ctrl: Control, c: Vector2, s: float, col: Color) -> voi
 	ctrl.draw_line(cap + perp * -half_w, cap + perp * half_w, col, w * 0.9, true)
 	ctrl.draw_line(neck + perp * -half_w, neck + perp * half_w, col, w * 0.85, true)
 	ctrl.draw_circle(tip.lerp(neck, 0.22), maxf(1.6, s * 0.11), col)
+
+
+static func _draw_bulb(ctrl: Control, c: Vector2, s: float, col: Color) -> void:
+	var w: float = maxf(2.0, s * 0.20)
+	var dome_c: Vector2 = c + Vector2(0.0, -s * 0.14)
+	var dome_r: float = s * 0.54
+	var fill: Color = Color(col.r, col.g, col.b, col.a * 0.18)
+	ctrl.draw_circle(dome_c, dome_r * 0.92, fill)
+	ctrl.draw_arc(dome_c, dome_r, PI * 0.24, PI * 0.76 + TAU - PI * 0.52, 22, col, w, true)
+	var nl_top: Vector2 = dome_c + Vector2(-dome_r * 0.72, dome_r * 0.68)
+	var nr_top: Vector2 = dome_c + Vector2(dome_r * 0.72, dome_r * 0.68)
+	var nl_bot: Vector2 = c + Vector2(-s * 0.26, s * 0.52)
+	var nr_bot: Vector2 = c + Vector2(s * 0.26, s * 0.52)
+	_draw_round_line(ctrl, nl_top, nl_bot, col, w)
+	_draw_round_line(ctrl, nr_top, nr_bot, col, w)
+	_draw_round_line(ctrl, c + Vector2(-s * 0.26, s * 0.52), c + Vector2(s * 0.26, s * 0.52), col, w)
+	_draw_round_line(ctrl, c + Vector2(-s * 0.20, s * 0.74), c + Vector2(s * 0.20, s * 0.74), col, w)
+	ctrl.draw_circle(dome_c + Vector2(-dome_r * 0.28, -dome_r * 0.24), maxf(1.4, s * 0.10), col)

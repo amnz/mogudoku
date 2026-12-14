@@ -243,7 +243,7 @@ class StatsManager extends RefCounted
     /**
      * @return GDDictionary<string, mixed>
      */
-    public function record_hex_clear(int $radius, float $elapsed, int $mistakes): GDDictionary
+    public function record_hex_clear(int $radius, float $elapsed, int $mistakes, int $hints_used = 0): GDDictionary
     {
         $st = $this->get_hex_stats($radius);
         $prev_best = (float) ($st['best_time'] ?? -1.0);
@@ -266,7 +266,8 @@ class StatsManager extends RefCounted
 
         $st['no_mistake_clears'] = self::_get_hex_no_mistake_clears($st);
         $st['best_streak'] = self::_get_hex_best_streak($st);
-        if ($mistakes === 0) {
+        $is_clean = ($mistakes === 0 && $hints_used === 0);
+        if ($is_clean) {
             $st['no_mistake_clears'] += 1;
             $st['no_mistake_streak'] = (int) ($st['no_mistake_streak'] ?? 0) + 1;
             if ((int) $st['no_mistake_streak'] > (int) ($st['best_streak'] ?? 0)) {
@@ -340,7 +341,7 @@ class StatsManager extends RefCounted
     /**
      * @return GDDictionary<string, mixed>
      */
-    public function record_stage_clear(int $stage_id, float $elapsed, int $mistakes): GDDictionary
+    public function record_stage_clear(int $stage_id, float $elapsed, int $mistakes, int $hints_used = 0): GDDictionary
     {
         $key = (string) $stage_id;
         $prev_best = -1.0;
@@ -357,11 +358,12 @@ class StatsManager extends RefCounted
 
         $is_new_best = ($prev_best < 0.0) || ($elapsed < $prev_best);
         $diff = ($prev_best >= 0.0) ? ($elapsed - $prev_best) : 0.0;
+        $is_clean = ($mistakes === 0 && $hints_used === 0);
 
         $this->data['hex_stages'][$key] = dict([
             'best_time' => $is_new_best ? $elapsed : $prev_best,
             'clears' => $clears + 1,
-            'no_mistake' => $prev_no_mistake || ($mistakes === 0),
+            'no_mistake' => $prev_no_mistake || $is_clean,
         ]);
         $this->save_data();
 
@@ -516,7 +518,7 @@ class StatsManager extends RefCounted
     /**
      * @return GDDictionary<string, mixed>
      */
-    public function record_daily_clear(string $date_key, float $elapsed, int $mistakes): GDDictionary
+    public function record_daily_clear(string $date_key, float $elapsed, int $mistakes, int $hints_used = 0): GDDictionary
     {
         $prev_best = -1.0;
         $prev_no_mistake = false;
@@ -532,11 +534,13 @@ class StatsManager extends RefCounted
         $is_new_best = ($prev_best < 0.0) || ($elapsed < $prev_best);
         $diff = ($prev_best >= 0.0) ? ($elapsed - $prev_best) : 0.0;
 
-        $best_no_mistake = $prev_no_mistake || ($mistakes === 0);
+        $is_clean = ($mistakes === 0 && $hints_used === 0);
+        $best_no_mistake = $prev_no_mistake || $is_clean;
         if ($is_new_best || ($best_no_mistake && !$prev_no_mistake)) {
             $this->data['hex_daily'][$date_key] = dict([
                 'time' => $is_new_best ? $elapsed : $prev_best,
                 'mistakes' => $best_no_mistake ? 0 : $mistakes,
+                'hints' => $best_no_mistake ? 0 : $hints_used,
                 'no_mistake' => $best_no_mistake,
             ]);
             $this->save_data();

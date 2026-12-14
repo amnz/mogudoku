@@ -4,7 +4,7 @@
 // Incrementing CACHE_VERSION will kick off the install event and force
 // previously cached resources to be updated from the network.
 /** @type {string} */
-const CACHE_VERSION = '1797221120|2598550';
+const CACHE_VERSION = '1797227374|3868945';
 /** @type {string} */
 const CACHE_PREFIX = 'モグドク-sw-cache-';
 const CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;
