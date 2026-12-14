@@ -2750,6 +2750,11 @@ func _open_medals_screen() -> void:
 	self._switch_screen(Screen.MEDALS, true)
 
 
+static func _get_app_version() -> String:
+	var ver: String = str(ProjectSettings.get_setting("application/config/version", "1.0.0")).strip_edges()
+	return ver if ver != "" else "1.0.0"
+
+
 func _show_settings_modal() -> void:
 	var vbox: VBoxContainer = self._create_modal_shell("設定")
 	var ax_btn: Button = Button.new()
@@ -2798,6 +2803,14 @@ func _show_settings_modal() -> void:
 		self.sfx.play("ui_click")
 		self._show_howto_modal())
 	vbox.add_child(howto_link)
+	var credits_link: Button = Button.new()
+	credits_link.text = "クレジット・ライセンス"
+	credits_link.custom_minimum_size = Vector2(0, 46)
+	self._style_button(credits_link, ACCENT_SOFT, TEXT_DARK, 16)
+	credits_link.pressed.connect(func() -> void:
+		self.sfx.play("ui_click")
+		self._show_credits_modal())
+	vbox.add_child(credits_link)
 	var close_btn: Button = Button.new()
 	close_btn.text = "とじる"
 	close_btn.custom_minimum_size = Vector2(0, 46)
@@ -2806,3 +2819,61 @@ func _show_settings_modal() -> void:
 		self.sfx.play("ui_click")
 		self._close_modals())
 	vbox.add_child(close_btn)
+	var ver_lbl: Label = Label.new()
+	ver_lbl.text = "モグドク v%s" % [_get_app_version()]
+	ver_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	ver_lbl.add_theme_font_size_override("font_size", 12)
+	ver_lbl.add_theme_color_override("font_color", TEXT_MUTED)
+	vbox.add_child(ver_lbl)
+
+
+func _show_credits_modal() -> void:
+	var vbox: VBoxContainer = self._create_modal_shell("クレジット・ライセンス")
+	var scroll: ScrollContainer = ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(0, 420)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	vbox.add_child(scroll)
+	var list: VBoxContainer = VBoxContainer.new()
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	list.add_theme_constant_override("separation", 10)
+	scroll.add_child(list)
+	var add_credit_card: Callable = func(heading: String, body: String, body_font_size: int = 12) -> void:
+		var card: PanelContainer = PanelContainer.new()
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var psb: StyleBoxFlat = self._make_pill_style(CARD_COLOR, 16, false)
+		psb.content_margin_left = 14
+		psb.content_margin_right = 14
+		psb.content_margin_top = 11
+		psb.content_margin_bottom = 11
+		card.add_theme_stylebox_override("panel", psb)
+		list.add_child(card)
+		var cv: VBoxContainer = VBoxContainer.new()
+		cv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cv.add_theme_constant_override("separation", 5)
+		card.add_child(cv)
+		var h_lbl: Label = Label.new()
+		h_lbl.text = heading
+		h_lbl.add_theme_font_size_override("font_size", 14)
+		h_lbl.add_theme_color_override("font_color", ACCENT_BROWN)
+		self._apply_extrabold(h_lbl)
+		cv.add_child(h_lbl)
+		var b_lbl: Label = Label.new()
+		b_lbl.text = body
+		b_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		b_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b_lbl.add_theme_font_size_override("font_size", body_font_size)
+		b_lbl.add_theme_color_override("font_color", TEXT_DARK)
+		cv.add_child(b_lbl)
+	add_credit_card.call("モグドク v%s" % [_get_app_version()], "ハニカム草原のもぐらロジックパズル\n完全ローカル動作・広告なし（プレイ記録はお使いの端末内にのみ保存されます）", 12)
+	var ofl_text: String = "M PLUS Rounded 1c\n" + "Copyright 2016 The Rounded M+ Project Authors.\n\n" + "This Font Software is licensed under the SIL Open Font License, Version 1.1.\n" + "This license is copied below, and is also available with a FAQ at: https://scripts.sil.org/OFL\n\n" + "SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007\n\n" + "PREAMBLE\n" + "The goals of the Open Font License (OFL) are to stimulate worldwide development of collaborative font projects, to support the font creation efforts of academic and linguistic communities, and to provide a free and open framework in which fonts may be shared and improved in partnership with others.\n\n" + "The OFL allows the licensed fonts to be used, studied, modified and redistributed freely as long as they are not sold by themselves. The fonts, including any derivative works, can be bundled, embedded, redistributed and/or sold with any software provided that any reserved names are not used by derivative works. The fonts and derivatives, however, cannot be released under any other type of license. The requirement for fonts to remain under this license does not apply to any document created using the fonts or their derivatives.\n\n" + "DEFINITIONS\n" + "\"Font Software\" refers to the set of files released by the Copyright Holder(s) under this license and clearly marked as such. This may include source files, build scripts and documentation.\n" + "\"Reserved Font Name\" refers to any names specified as such after the copyright statement(s).\n" + "\"Original Version\" refers to the collection of Font Software components as distributed by the Copyright Holder(s).\n" + "\"Modified Version\" refers to any derivative made by adding to, deleting, or substituting -- in part or in whole -- any of the components of the Original Version, by changing formats or by porting the Font Software to a new environment.\n" + "\"Author\" refers to any designer, engineer, programmer, technical writer or other person who contributed to the Font Software.\n\n" + "PERMISSION & CONDITIONS\n" + "Permission is hereby granted, free of charge, to any person obtaining a copy of the Font Software, to use, study, copy, merge, embed, modify, redistribute, and sell modified and unmodified copies of the Font Software, subject to the following conditions:\n" + "1) Neither the Font Software nor any of its individual components, in Original or Modified Versions, may be sold by itself.\n" + "2) Original or Modified Versions of the Font Software may be bundled, redistributed and/or sold with any software, provided that each copy contains the above copyright notice and this license. These can be included either as stand-alone text files, human-readable headers or in the appropriate machine-readable metadata fields within text or binary files as long as those fields can be easily viewed by the user.\n" + "3) No Modified Version of the Font Software may use the Reserved Font Name(s) unless explicit written permission is granted by the corresponding Copyright Holder. This restriction only applies to the primary font name as presented to the users.\n" + "4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font Software shall not be used to endorse or promote products derived from this Font Software without specific prior written permission.\n" + "5) The Font Software, modified or unmodified, in part or in whole, must be distributed entirely under this license, and must not be distributed under any other license. The requirement for fonts to remain under this license does not apply to any document created using the Font Software.\n\n" + "TERMINATION\n" + "This license becomes null and void if any of the above conditions are not met.\n\n" + "DISCLAIMER\n" + "THE FONT SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE FONT SOFTWARE."
+	add_credit_card.call("フォント（SIL Open Font License 1.1）", ofl_text, 11)
+	var godot_text: String = "Godot Engine\n" + "Copyright (c) 2014-present Godot Engine contributors.\n" + "Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.\n\n" + "Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the \"Software\"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:\n\n" + "The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.\n\n" + "THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE."
+	add_credit_card.call("ゲームエンジン（MIT License）", godot_text, 11)
+	var back_btn: Button = Button.new()
+	back_btn.text = "設定へもどる"
+	back_btn.custom_minimum_size = Vector2(0, 46)
+	self._style_button(back_btn, ACCENT_TEAL, Color.WHITE, 16)
+	back_btn.pressed.connect(func() -> void:
+		self.sfx.play("ui_click")
+		self._show_settings_modal())
+	vbox.add_child(back_btn)
