@@ -68,6 +68,7 @@ class Main extends Control
     public bool $timer_running = false;
     public int $mistakes_this_game = 0;
     public int $hints_used_this_game = 0;
+    public int $tutorial_step = 0;
     public float $autosave_elapsed_accum = 0.0;
     public bool $has_session_for_current_board = false;
     public bool $is_generating = false;
@@ -659,7 +660,7 @@ class Main extends Control
             $this->checked_first_howto = true;
             if (!(bool) $this->stats->get_setting('seen_howto', false) && !$this->stats->has_any_hex_clear() && !$this->stats->has_saved_session()) {
                 $this->stats->set_setting('seen_howto', true);
-                $this->call_deferred('_show_howto_modal');
+                $this->call_deferred('_start_tutorial_game');
             }
         }
     }
@@ -2442,6 +2443,7 @@ class Main extends Control
         $this->hex_board_view->board_rotation_changed->connect($this->_on_hex_board_rotation_changed(...));
         $this->hex_board_view->memo_mode_changed->connect($this->_on_memo_mode_changed(...));
         $this->hex_board_view->hint_state_changed->connect($this->_on_hint_state_changed(...));
+        $this->hex_board_view->tutorial_step_progressed->connect($this->_on_tutorial_step_progressed(...));
         $this->hex_board_view->progress_changed->connect($this->_on_board_progress_changed(...));
         $this->hex_board_view->sfx_requested->connect(function (string $sfx_name, float $jitter): void {
             $this->sfx->play($sfx_name, $jitter);
@@ -2596,7 +2598,15 @@ class Main extends Control
     private function _switch_screen(Screen $target, bool $animate = true): void
     {
         if ($this->current_screen === Screen::GAME && $target !== Screen::GAME) {
-            $this->_autosave_current_game();
+            if ($this->current_mode === GameMode::TUTORIAL) {
+                $this->tutorial_step = 0;
+                if ($this->hex_board_view !== null) {
+                    $this->hex_board_view->clear_tutorial_guide();
+                    $this->hex_board_view->auto_x_enabled = (bool) $this->stats->get_setting('auto_x', false);
+                }
+            } else {
+                $this->_autosave_current_game();
+            }
         }
         $this->_close_modals();
         $this->current_screen = $target;
@@ -2735,6 +2745,10 @@ class Main extends Control
 
     private function _restart_current_mode(): void
     {
+        if ($this->current_mode === GameMode::TUTORIAL) {
+            $this->_start_tutorial_game();
+            return;
+        }
         if ($this->has_session_for_current_board || $this->_saved_session_matches($this->current_mode, $this->current_hex_radius, $this->current_stage_id, $this->current_daily_key)) {
             $this->stats->clear_session();
         }
@@ -2745,6 +2759,201 @@ class Main extends Control
             $this->_launch_hex_generation(StatsManager::get_stage_radius($this->current_stage_id), StatsManager::get_stage_seed($this->current_stage_id));
         } else {
             $this->_launch_hex_generation(StatsManager::DAILY_RADIUS, StatsManager::get_seed_for_date($this->current_daily_year, $this->current_daily_month, $this->current_daily_day));
+        }
+    }
+
+    // =========================================================================
+    // INTERACTIVE 30-SECOND TUTORIAL (Hand-crafted unique-solution width-5 board)
+    // =========================================================================
+    private static function _build_tutorial_puzzle(): GDDictionary
+    {
+        $r_rad = 2;
+        /** @var GDArray<Vector2i> $coords */
+        $coords = collect();
+        /** @var GDDictionary $c_to_id */
+        $c_to_id = dict();
+        for ($q = -$r_rad; $q <= $r_rad; $q++) {
+            for ($r = -$r_rad; $r <= $r_rad; $r++) {
+                $s = -$q - $r;
+                if (absi($s) <= $r_rad) {
+                    $v = new Vector2i($q, $r);
+                    $c_to_id[$v] = $coords->size();
+                    $coords->append($v);
+                }
+            }
+        }
+
+        // 5 connected regions with a unique cascade of single deductions:
+        //   0 (Pink, 1 cell):     (-2, 0) [mole]
+        //   1 (Blue, 6 cells):    (-1, 2) [mole], (-2, 1), (-2, 2), (-1, 1), (0, 1), (0, 2)
+        //   2 (Green, 4 cells):   (0, -1) [mole], (-1, -1), (-1, 0), (0, 0)
+        //   3 (Yellow, 3 cells):  (1, 1)  [mole], (1, 0), (2, 0)
+        //   4 (Lavender, 5 cells):(2, -2) [mole], (0, -2), (1, -2), (1, -1), (2, -1)
+        /** @var GDDictionary $reg_by_coord */
+        $reg_by_coord = dict([
+            new Vector2i(-2, 0) => 0,
+            new Vector2i(-1, 2) => 1,
+            new Vector2i(-2, 1) => 1,
+            new Vector2i(-2, 2) => 1,
+            new Vector2i(-1, 1) => 1,
+            new Vector2i(0, 1) => 1,
+            new Vector2i(0, 2) => 1,
+            new Vector2i(0, -1) => 2,
+            new Vector2i(-1, -1) => 2,
+            new Vector2i(-1, 0) => 2,
+            new Vector2i(0, 0) => 2,
+            new Vector2i(1, 1) => 3,
+            new Vector2i(1, 0) => 3,
+            new Vector2i(2, 0) => 3,
+            new Vector2i(2, -2) => 4,
+            new Vector2i(0, -2) => 4,
+            new Vector2i(1, -2) => 4,
+            new Vector2i(1, -1) => 4,
+            new Vector2i(2, -1) => 4,
+        ]);
+
+        /** @var GDArray<int> $regions */
+        $regions = collect();
+        foreach ($coords as $v_var) {
+            /** @var Vector2i $v */
+            $v = $v_var;
+            $regions->append((int) ($reg_by_coord[$v] ?? 0));
+        }
+
+        /** @var GDArray<int> $solution */
+        $solution = collect([
+            (int) $c_to_id[new Vector2i(-2, 0)],
+            (int) $c_to_id[new Vector2i(-1, 2)],
+            (int) $c_to_id[new Vector2i(0, -1)],
+            (int) $c_to_id[new Vector2i(1, 1)],
+            (int) $c_to_id[new Vector2i(2, -2)],
+        ]);
+
+        return dict([
+            'radius' => 2,
+            'size' => 5,
+            'coords' => $coords,
+            'regions' => $regions,
+            'solution' => $solution,
+        ]);
+    }
+
+    private function _start_tutorial_game(): void
+    {
+        if ($this->is_generating) {
+            return;
+        }
+        $this->_close_modals();
+        $this->current_mode = GameMode::TUTORIAL;
+        $this->tutorial_step = 1;
+        $this->has_session_for_current_board = false;
+        $this->elapsed_time = 0.0;
+        $this->mistakes_this_game = 0;
+        $this->hints_used_this_game = 0;
+        $this->autosave_elapsed_accum = 0.0;
+        $this->timer_label->text = '00:00.0';
+        $this->mode_btn_lbl->text = 'チュートリアル';
+        $this->new_board_lbl->text = 'やり直す';
+
+        $puzzle = self::_build_tutorial_puzzle();
+        $this->_switch_screen(Screen::GAME, true);
+        // Temporarily disable auto-trample so the player feels swiping the row in Step 2
+        $this->hex_board_view->auto_x_enabled = false;
+        $this->hex_board_view->setup_board($puzzle);
+        $this->_refresh_mistake_badge(false);
+        $this->_refresh_auto_x_button();
+        $this->_rebuild_indicators(5);
+        $this->_refresh_memo_ui(false);
+        $this->_refresh_undo_button();
+        $this->_apply_tutorial_step(1);
+        $this->timer_running = true;
+    }
+
+    private function _apply_tutorial_step(int $step): void
+    {
+        if ($this->hex_board_view === null || $this->current_mode !== GameMode::TUTORIAL) {
+            return;
+        }
+        $this->tutorial_step = $step;
+        $is_desktop_web = OS::has_feature('web') && !DisplayServer::is_touchscreen_available();
+        $dig_verb = $is_desktop_web ? '長押し（または右クリック）' : '長押し';
+
+        $pink_cid = (int) ($this->hex_board_view->coord_to_id[new Vector2i(-2, 0)] ?? -1);
+        $yellow_mole_cid = (int) ($this->hex_board_view->coord_to_id[new Vector2i(1, 1)] ?? -1);
+        /** @var GDArray<int> $row0_cids */
+        $row0_cids = collect([
+            (int) ($this->hex_board_view->coord_to_id[new Vector2i(-1, 0)] ?? -1),
+            (int) ($this->hex_board_view->coord_to_id[new Vector2i(0, 0)] ?? -1),
+            (int) ($this->hex_board_view->coord_to_id[new Vector2i(1, 0)] ?? -1),
+            (int) ($this->hex_board_view->coord_to_id[new Vector2i(2, 0)] ?? -1),
+        ]);
+        /** @var GDArray<int> $yellow_area_cids */
+        $yellow_area_cids = collect([
+            (int) ($this->hex_board_view->coord_to_id[new Vector2i(1, 0)] ?? -1),
+            (int) ($this->hex_board_view->coord_to_id[new Vector2i(2, 0)] ?? -1),
+            $yellow_mole_cid,
+        ]);
+
+        if ($step === 1) {
+            $msg = sprintf('① 1色にモグラは1匹！ピンクを%sで引っこ抜こう', $dig_verb);
+            $this->hex_board_view->set_tutorial_guide(true, collect([$pink_cid]), collect([$pink_cid]), 'mole', $msg);
+        } elseif ($step === 2) {
+            /** @var GDArray<int> $focus_row */
+            $focus_row = collect([$pink_cid]);
+            foreach ($row0_cids as $rc_var) {
+                $focus_row->append((int) $rc_var);
+            }
+            $msg = '② 同じ直線には1匹だけ！光る4マスをなぞって草をふもう';
+            $this->hex_board_view->set_tutorial_guide(true, $focus_row, $row0_cids, 'cross', $msg);
+        } elseif ($step === 3) {
+            $msg = sprintf('③ 黄色エリアは残り1マス！%sで2匹目を引っこ抜こう', $dig_verb);
+            $this->hex_board_view->set_tutorial_guide(true, $yellow_area_cids, collect([$yellow_mole_cid]), 'mole', $msg);
+        } else {
+            // Step 4: Free finish for the remaining 3 moles!
+            $this->hex_board_view->clear_tutorial_guide();
+            if ($this->rule_hint_bar !== null && $this->rule_hint_lbl !== null) {
+                $this->rule_hint_bar->add_theme_stylebox_override('panel', $this->_make_pill_style(self::CARD_COLOR, 14, false, self::ACCENT_TEAL, 2));
+                $this->rule_hint_lbl->text = '④ いい調子！あと3匹、同じように見つけてクリアしよう！';
+                $this->rule_hint_lbl->add_theme_color_override('font_color', self::TEXT_DARK);
+            }
+        }
+        $this->_refresh_undo_button();
+    }
+
+    private function _on_tutorial_step_progressed(): void
+    {
+        if ($this->current_mode !== GameMode::TUTORIAL || $this->hex_board_view === null || $this->hex_board_view->is_solved) {
+            return;
+        }
+        if ($this->tutorial_step === 1) {
+            $pink_cid = (int) ($this->hex_board_view->coord_to_id[new Vector2i(-2, 0)] ?? -1);
+            if ($pink_cid >= 0 && $this->hex_board_view->states[$pink_cid] === CellState::MOLE) {
+                $this->_apply_tutorial_step(2);
+            }
+        } elseif ($this->tutorial_step === 2) {
+            /** @var GDArray<Vector2i> $row0_coords */
+            $row0_coords = collect([
+                new Vector2i(-1, 0),
+                new Vector2i(0, 0),
+                new Vector2i(1, 0),
+                new Vector2i(2, 0),
+            ]);
+            $all_crossed = true;
+            foreach ($row0_coords as $v_var) {
+                $cid = (int) ($this->hex_board_view->coord_to_id[$v_var] ?? -1);
+                if ($cid < 0 || $this->hex_board_view->states[$cid] !== CellState::CROSS) {
+                    $all_crossed = false;
+                    break;
+                }
+            }
+            if ($all_crossed) {
+                $this->_apply_tutorial_step(3);
+            }
+        } elseif ($this->tutorial_step === 3) {
+            $yellow_cid = (int) ($this->hex_board_view->coord_to_id[new Vector2i(1, 1)] ?? -1);
+            if ($yellow_cid >= 0 && $this->hex_board_view->states[$yellow_cid] === CellState::MOLE) {
+                $this->_apply_tutorial_step(4);
+            }
         }
     }
 
@@ -2810,6 +3019,7 @@ class Main extends Control
     {
         if (
             $this->current_screen !== Screen::GAME
+            || $this->current_mode === GameMode::TUTORIAL
             || $this->is_generating
             || $this->hex_board_view === null
             || $this->hex_board_view->is_solved
@@ -2965,7 +3175,7 @@ class Main extends Control
 
     private function _on_hint_btn_pressed(): void
     {
-        if ($this->hex_board_view === null || $this->is_generating || $this->hex_board_view->is_solved) {
+        if ($this->hex_board_view === null || $this->is_generating || $this->hex_board_view->is_solved || $this->hex_board_view->tutorial_guard_active) {
             return;
         }
         $stage = $this->hex_board_view->hint_stage;
@@ -3023,9 +3233,15 @@ class Main extends Control
 
         if ($this->rule_hint_bar !== null && $this->rule_hint_lbl !== null) {
             if ($stage === 0) {
-                $this->rule_hint_bar->add_theme_stylebox_override('panel', $this->_make_pill_style(self::ACCENT_SOFT, 14, false));
-                $this->rule_hint_lbl->text = '1色に1匹 ・ 3方向の直線に1匹ずつ';
-                $this->rule_hint_lbl->add_theme_color_override('font_color', self::TEXT_MUTED);
+                if ($this->current_mode === GameMode::TUTORIAL && $this->tutorial_step === 4) {
+                    $this->rule_hint_bar->add_theme_stylebox_override('panel', $this->_make_pill_style(self::CARD_COLOR, 14, false, self::ACCENT_TEAL, 2));
+                    $this->rule_hint_lbl->text = '④ いい調子！あと3匹、同じように見つけてクリアしよう！';
+                    $this->rule_hint_lbl->add_theme_color_override('font_color', self::TEXT_DARK);
+                } else {
+                    $this->rule_hint_bar->add_theme_stylebox_override('panel', $this->_make_pill_style(self::ACCENT_SOFT, 14, false));
+                    $this->rule_hint_lbl->text = '1色に1匹 ・ 3方向の直線に1匹ずつ';
+                    $this->rule_hint_lbl->add_theme_color_override('font_color', self::TEXT_MUTED);
+                }
             } elseif ($stage === 1) {
                 $this->rule_hint_bar->add_theme_stylebox_override('panel', $this->_make_pill_style(self::CARD_COLOR, 14, false, new Color('#E8A838'), 2));
                 $this->rule_hint_lbl->text = sprintf('%s（もう1回でくわしく）', $message);
@@ -3252,6 +3468,9 @@ class Main extends Control
 
     private function _on_toggle_auto_x(): void
     {
+        if ($this->current_mode === GameMode::TUTORIAL && $this->tutorial_step > 0 && $this->tutorial_step < 4) {
+            return;
+        }
         $next_val = !$this->hex_board_view->auto_x_enabled;
         $this->hex_board_view->auto_x_enabled = $next_val;
         $this->stats->set_setting('auto_x', $next_val);
@@ -3280,6 +3499,17 @@ class Main extends Control
     private function _on_puzzle_solved(): void
     {
         $this->timer_running = false;
+        if ($this->current_mode === GameMode::TUTORIAL) {
+            $this->tutorial_step = 0;
+            $this->stats->set_setting('seen_howto', true);
+            $this->hex_board_view->auto_x_enabled = (bool) $this->stats->get_setting('auto_x', false);
+            await($this->get_tree()->create_timer(0.85)->timeout);
+            if ($this->current_screen !== Screen::GAME || $this->is_generating || !$this->hex_board_view->is_solved) {
+                return;
+            }
+            $this->_show_tutorial_clear_modal();
+            return;
+        }
         $this->has_session_for_current_board = false;
         $this->stats->clear_session();
         $previous_medal_progress = $this->stats->get_medal_progress();
@@ -3494,13 +3724,13 @@ class Main extends Control
         }
 
         $try_btn = new Button();
-        $try_btn->text = '入門（幅5）を遊んでみる';
+        $try_btn->text = 'チュートリアルをやってみる（約30秒）';
         $try_btn->custom_minimum_size = new Vector2(0, 50);
         $try_btn->add_theme_font_size_override('font_size', 16);
         $this->_style_button($try_btn, self::ACCENT_TEAL, Color::WHITE, 16);
         $try_btn->pressed->connect(function (): void {
             $this->sfx->play('ui_click');
-            $this->_start_free_game(2);
+            $this->_start_tutorial_game();
         });
         $vbox->add_child($try_btn);
 
@@ -3613,6 +3843,50 @@ class Main extends Control
             $ro->append($rp[0]);
             $c->draw_polyline($ro, new Color('#4D443F'), 1.6, true);
         }
+    }
+
+    private function _show_tutorial_clear_modal(): void
+    {
+        $vbox = $this->_create_modal_shell('チュートリアル クリア！', false);
+
+        $msg_lbl = new Label();
+        $msg_lbl->text = "モグラの探し方はバッチリ！\nさっそくハニカム草原を冒険しよう！";
+        $msg_lbl->horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER;
+        $msg_lbl->add_theme_font_size_override('font_size', 16);
+        $msg_lbl->add_theme_color_override('font_color', self::TEXT_DARK);
+        $vbox->add_child($msg_lbl);
+
+        $tip_panel = new PanelContainer();
+        $tip_panel->add_theme_stylebox_override('panel', $this->_make_pill_style(self::CARD_COLOR, 16, false));
+        $vbox->add_child($tip_panel);
+
+        $tip_lbl = new Label();
+        $tip_lbl->text = "こまったときは盤面上の\n回転ボタン・メモ・ヒントも使ってみてね！";
+        $tip_lbl->horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER;
+        $tip_lbl->add_theme_font_size_override('font_size', 14);
+        $tip_lbl->add_theme_color_override('font_color', self::TEXT_MUTED);
+        $tip_panel->add_child($tip_lbl);
+
+        $stage_btn = new Button();
+        $stage_btn->text = 'Stage 1 をあそぶ';
+        $stage_btn->custom_minimum_size = new Vector2(0, 54);
+        $stage_btn->add_theme_font_size_override('font_size', 18);
+        $this->_style_button($stage_btn, self::ACCENT_TEAL, Color::WHITE, 18);
+        $stage_btn->pressed->connect(function (): void {
+            $this->sfx->play('ui_click');
+            $this->_start_stage_game(1);
+        });
+        $vbox->add_child($stage_btn);
+
+        $home_btn = new Button();
+        $home_btn->text = 'タイトルへもどる';
+        $home_btn->custom_minimum_size = new Vector2(0, 46);
+        $this->_style_button($home_btn, self::ACCENT_SOFT, self::TEXT_DARK, 16);
+        $home_btn->pressed->connect(function (): void {
+            $this->sfx->play('ui_click');
+            $this->_go_to_title();
+        });
+        $vbox->add_child($home_btn);
     }
 
     private function _show_clear_modal(GDDictionary $summary): void
