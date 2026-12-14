@@ -13,6 +13,7 @@ var data: Dictionary = {
 		"auto_x": false,
 		"haptics": true,
 		"sfx": true,
+		"bgm": true,
 		"last_hex_radius": 3,
 		"seen_howto": false
 	},

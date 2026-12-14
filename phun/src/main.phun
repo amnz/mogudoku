@@ -199,6 +199,7 @@ class Main extends Control
 
         $this->sfx = new SoundManager();
         $this->sfx->enabled = (bool) $this->stats->get_setting('sfx', true);
+        $this->sfx->bgm_enabled = (bool) $this->stats->get_setting('bgm', true);
         $this->add_child($this->sfx);
 
         if (ResourceLoader::exists('res://assets/fonts/MPLUSRounded1c-Bold.ttf')) {
@@ -274,12 +275,42 @@ class Main extends Control
         }
     }
 
+    public function _input(InputEvent $event): void
+    {
+        if ($this->sfx === null) {
+            return;
+        }
+        $is_gesture = false;
+        if ($event instanceof InputEventMouseButton) {
+            /** @var InputEventMouseButton $mb */
+            $mb = $event;
+            $is_gesture = $mb->pressed;
+        } elseif ($event instanceof InputEventScreenTouch) {
+            /** @var InputEventScreenTouch $st */
+            $st = $event;
+            $is_gesture = $st->pressed;
+        } elseif ($event instanceof InputEventKey) {
+            /** @var InputEventKey $ke */
+            $ke = $event;
+            $is_gesture = $ke->pressed && !$ke->echo;
+        }
+        if ($is_gesture) {
+            $this->sfx->ensure_bgm_playing();
+        }
+    }
+
     public function _notification(int $what): void
     {
         if ($what === self::NOTIFICATION_APPLICATION_PAUSED || $what === self::NOTIFICATION_APPLICATION_FOCUS_OUT || $what === self::NOTIFICATION_WM_CLOSE_REQUEST) {
             $this->timer_running = false;
             $this->_autosave_current_game();
+            if ($this->sfx !== null) {
+                $this->sfx->set_bgm_paused(true);
+            }
         } elseif ($what === self::NOTIFICATION_APPLICATION_RESUMED || $what === self::NOTIFICATION_APPLICATION_FOCUS_IN) {
+            if ($this->sfx !== null) {
+                $this->sfx->set_bgm_paused(false);
+            }
             if ($this->current_screen === Screen::GAME && $this->hex_board_view !== null && !$this->hex_board_view->is_solved && !$this->is_generating && $this->modal_layer->get_child_count() === 0) {
                 $this->timer_running = true;
             }
@@ -655,13 +686,17 @@ class Main extends Control
         }
         $this->splash_done = true;
         $this->_refresh_title_ui();
-        $this->_switch_screen(Screen::TITLE, true);
+        $will_auto_tutorial = false;
         if (!$this->checked_first_howto) {
             $this->checked_first_howto = true;
             if (!(bool) $this->stats->get_setting('seen_howto', false) && !$this->stats->has_any_hex_clear() && !$this->stats->has_saved_session()) {
                 $this->stats->set_setting('seen_howto', true);
-                $this->call_deferred('_start_tutorial_game');
+                $will_auto_tutorial = true;
             }
+        }
+        $this->_switch_screen(Screen::TITLE, !$will_auto_tutorial, !$will_auto_tutorial);
+        if ($will_auto_tutorial) {
+            $this->call_deferred('_start_tutorial_game');
         }
     }
 
@@ -2595,7 +2630,22 @@ class Main extends Control
     // =========================================================================
     // NAVIGATION & GAME LAUNCH
     // =========================================================================
-    private function _switch_screen(Screen $target, bool $animate = true): void
+    private function _sync_bgm_for_screen(Screen $target): void
+    {
+        if ($this->sfx === null) {
+            return;
+        }
+        if ($target === Screen::SPLASH) {
+            return;
+        }
+        if ($target === Screen::GAME) {
+            $this->sfx->play_bgm('puzzle', 0.75);
+        } else {
+            $this->sfx->play_bgm('home', 0.75);
+        }
+    }
+
+    private function _switch_screen(Screen $target, bool $animate = true, bool $sync_bgm = true): void
     {
         if ($this->current_screen === Screen::GAME && $target !== Screen::GAME) {
             if ($this->current_mode === GameMode::TUTORIAL) {
@@ -2610,6 +2660,9 @@ class Main extends Control
         }
         $this->_close_modals();
         $this->current_screen = $target;
+        if ($sync_bgm) {
+            $this->_sync_bgm_for_screen($target);
+        }
         if ($target !== Screen::GAME) {
             $this->timer_running = false;
         }
@@ -4314,6 +4367,22 @@ class Main extends Control
             $update_ax();
         });
         $vbox->add_child($ax_btn);
+
+        $bgm_btn = new Button();
+        $bgm_btn->custom_minimum_size = new Vector2(0, 50);
+        $update_bgm = function () use ($bgm_btn): void {
+            $bgm_btn->text = sprintf('BGM（音楽）: %s', $this->sfx->bgm_enabled ? 'ON' : 'OFF');
+            $this->_style_button($bgm_btn, $this->sfx->bgm_enabled ? self::ACCENT_GREEN : self::CARD_COLOR, $this->sfx->bgm_enabled ? Color::WHITE : self::TEXT_DARK, 16);
+        };
+        $update_bgm();
+        $bgm_btn->pressed->connect(function () use ($update_bgm): void {
+            $this->sfx->play('ui_click');
+            $next_on = !$this->sfx->bgm_enabled;
+            $this->sfx->set_bgm_enabled($next_on);
+            $this->stats->set_setting('bgm', $next_on);
+            $update_bgm();
+        });
+        $vbox->add_child($bgm_btn);
 
         $sfx_btn = new Button();
         $sfx_btn->custom_minimum_size = new Vector2(0, 50);
