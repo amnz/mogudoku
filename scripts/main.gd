@@ -142,6 +142,7 @@ func _ready() -> void:
 		self.current_hex_radius = 3
 	self.sfx = SoundManager.new()
 	self.sfx.enabled = bool(self.stats.get_setting("sfx", true))
+	self.sfx.bgm_enabled = bool(self.stats.get_setting("bgm", true))
 	self.add_child(self.sfx)
 	if ResourceLoader.exists("res://assets/fonts/MPLUSRounded1c-Bold.ttf"):
 		self.font_bold = load("res://assets/fonts/MPLUSRounded1c-Bold.ttf")
@@ -194,11 +195,32 @@ func _process(delta: float) -> void:
 			self._on_board_generated(self.gen_result)
 
 
+func _input(event: InputEvent) -> void:
+	if self.sfx == null:
+		return
+	var is_gesture: bool = false
+	if event is InputEventMouseButton:
+		var mb: InputEventMouseButton = event
+		is_gesture = mb.pressed
+	elif event is InputEventScreenTouch:
+		var st: InputEventScreenTouch = event
+		is_gesture = st.pressed
+	elif event is InputEventKey:
+		var ke: InputEventKey = event
+		is_gesture = ke.pressed and not ke.echo
+	if is_gesture:
+		self.sfx.ensure_bgm_playing()
+
+
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_CLOSE_REQUEST:
 		self.timer_running = false
 		self._autosave_current_game()
+		if self.sfx != null:
+			self.sfx.set_bgm_paused(true)
 	elif what == NOTIFICATION_APPLICATION_RESUMED or what == NOTIFICATION_APPLICATION_FOCUS_IN:
+		if self.sfx != null:
+			self.sfx.set_bgm_paused(false)
 		if self.current_screen == Screen.GAME and self.hex_board_view != null and not self.hex_board_view.is_solved and not self.is_generating and self.modal_layer.get_child_count() == 0:
 			self.timer_running = true
 	elif what == NOTIFICATION_WM_GO_BACK_REQUEST:
@@ -482,12 +504,15 @@ func _finish_splash() -> void:
 		return
 	self.splash_done = true
 	self._refresh_title_ui()
-	self._switch_screen(Screen.TITLE, true)
+	var will_auto_tutorial: bool = false
 	if not self.checked_first_howto:
 		self.checked_first_howto = true
 		if not bool(self.stats.get_setting("seen_howto", false)) and not self.stats.has_any_hex_clear() and not self.stats.has_saved_session():
 			self.stats.set_setting("seen_howto", true)
-			self.call_deferred("_start_tutorial_game")
+			will_auto_tutorial = true
+	self._switch_screen(Screen.TITLE, not will_auto_tutorial, not will_auto_tutorial)
+	if will_auto_tutorial:
+		self.call_deferred("_start_tutorial_game")
 
 
 func _build_title_view() -> void:
@@ -1958,7 +1983,18 @@ func _build_footer_icon_content(btn: Button, caption: String, draw_fn: Callable,
 	return {"icon": icon, "label": lbl}
 
 
-func _switch_screen(target: Screen.Type, animate: bool = true) -> void:
+func _sync_bgm_for_screen(target: Screen.Type) -> void:
+	if self.sfx == null:
+		return
+	if target == Screen.SPLASH:
+		return
+	if target == Screen.GAME:
+		self.sfx.play_bgm("puzzle", 0.75)
+	else:
+		self.sfx.play_bgm("home", 0.75)
+
+
+func _switch_screen(target: Screen.Type, animate: bool = true, sync_bgm: bool = true) -> void:
 	if self.current_screen == Screen.GAME and target != Screen.GAME:
 		if self.current_mode == GameMode.TUTORIAL:
 			self.tutorial_step = 0
@@ -1969,6 +2005,8 @@ func _switch_screen(target: Screen.Type, animate: bool = true) -> void:
 			self._autosave_current_game()
 	self._close_modals()
 	self.current_screen = target
+	if sync_bgm:
+		self._sync_bgm_for_screen(target)
 	if target != Screen.GAME:
 		self.timer_running = false
 	var views: Array = [[Screen.SPLASH, self.splash_view], [Screen.TITLE, self.title_view], [Screen.STAGES, self.stages_view], [Screen.DAILY_CALENDAR, self.daily_calendar_view], [Screen.MEDALS, self.medals_view], [Screen.GAME, self.game_view]]
@@ -3259,6 +3297,19 @@ func _show_settings_modal() -> void:
 		self._on_toggle_auto_x()
 		update_ax.call())
 	vbox.add_child(ax_btn)
+	var bgm_btn: Button = Button.new()
+	bgm_btn.custom_minimum_size = Vector2(0, 50)
+	var update_bgm: Callable = func() -> void:
+		bgm_btn.text = "BGM（音楽）: %s" % ["ON" if self.sfx.bgm_enabled else "OFF"]
+		self._style_button(bgm_btn, ACCENT_GREEN if self.sfx.bgm_enabled else CARD_COLOR, Color.WHITE if self.sfx.bgm_enabled else TEXT_DARK, 16)
+	update_bgm.call()
+	bgm_btn.pressed.connect(func() -> void:
+		self.sfx.play("ui_click")
+		var next_on: bool = not self.sfx.bgm_enabled
+		self.sfx.set_bgm_enabled(next_on)
+		self.stats.set_setting("bgm", next_on)
+		update_bgm.call())
+	vbox.add_child(bgm_btn)
 	var sfx_btn: Button = Button.new()
 	sfx_btn.custom_minimum_size = Vector2(0, 50)
 	var update_sfx: Callable = func() -> void:

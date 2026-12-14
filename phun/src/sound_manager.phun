@@ -2,13 +2,28 @@
 
 class SoundManager extends Node
 {
+    public const float BGM_VOLUME_DB = -9.5;
+    public const float BGM_SILENT_DB = -48.0;
+
     public bool $enabled = true;
+    public bool $bgm_enabled = true;
+    public bool $bgm_paused = false;
+    public string $current_bgm = '';
+    public string $desired_bgm = '';
 
     /** @var GDDictionary<string, mixed> */
     public GDDictionary|array $streams = [];
 
+    /** @var GDDictionary<string, mixed> */
+    public GDDictionary|array $bgm_streams = [];
+
     /** @var GDArray<AudioStreamPlayer> */
     public GDArray|array $players = [];
+
+    public ?AudioStreamPlayer $bgm_player_a = null;
+    public ?AudioStreamPlayer $bgm_player_b = null;
+    public int $active_bgm_slot = 0;
+    public ?Tween $bgm_fade_tween = null;
 
     public int $next_player_idx = 0;
     public ?RandomNumberGenerator $rng = null;
@@ -36,10 +51,197 @@ class SoundManager extends Node
             }
         }
 
+        /** @var GDDictionary<string, string> $bgm_paths */
+        $bgm_paths = dict([
+            'home' => 'res://assets/bgm/home_meadow.ogg',
+            'puzzle' => 'res://assets/bgm/puzzle_bossa.ogg',
+        ]);
+        foreach ($bgm_paths as $bgm_key => $bgm_path) {
+            if (ResourceLoader::exists($bgm_path)) {
+                $stream = load($bgm_path);
+                if ($stream instanceof AudioStreamOggVorbis) {
+                    /** @var AudioStreamOggVorbis $ogg */
+                    $ogg = $stream;
+                    $ogg->loop = true;
+                }
+                $this->bgm_streams[$bgm_key] = $stream;
+            }
+        }
+
         for ($_i = 0; $_i < 6; $_i++) {
             $p = new AudioStreamPlayer();
             $this->add_child($p);
             $this->players->append($p);
+        }
+
+        $this->bgm_player_a = new AudioStreamPlayer();
+        $this->bgm_player_a->volume_db = self::BGM_SILENT_DB;
+        $this->add_child($this->bgm_player_a);
+
+        $this->bgm_player_b = new AudioStreamPlayer();
+        $this->bgm_player_b->volume_db = self::BGM_SILENT_DB;
+        $this->add_child($this->bgm_player_b);
+    }
+
+    private function _get_active_bgm_player(): ?AudioStreamPlayer
+    {
+        return ($this->active_bgm_slot === 0) ? $this->bgm_player_a : $this->bgm_player_b;
+    }
+
+    private function _get_inactive_bgm_player(): ?AudioStreamPlayer
+    {
+        return ($this->active_bgm_slot === 0) ? $this->bgm_player_b : $this->bgm_player_a;
+    }
+
+    public function play_bgm(string $bgm_name, float $fade_sec = 0.75): void
+    {
+        $this->desired_bgm = $bgm_name;
+        if (!$this->bgm_enabled) {
+            return;
+        }
+        if ($bgm_name === '') {
+            $this->stop_bgm($fade_sec);
+            return;
+        }
+        if (!$this->bgm_streams->has($bgm_name)) {
+            return;
+        }
+        /** @var ?AudioStream $stream */
+        $stream = $this->bgm_streams[$bgm_name];
+        if ($stream === null) {
+            return;
+        }
+
+        $active = $this->_get_active_bgm_player();
+        if ($this->current_bgm === $bgm_name && $active !== null && $active->playing) {
+            if (!$this->bgm_paused && $active->stream_paused) {
+                $active->stream_paused = false;
+            }
+            return;
+        }
+
+        if ($this->bgm_fade_tween !== null && $this->bgm_fade_tween->is_valid()) {
+            $this->bgm_fade_tween->kill();
+            $this->bgm_fade_tween = null;
+        }
+
+        $outgoing = $active;
+        $incoming = $this->_get_inactive_bgm_player();
+        if ($incoming === null) {
+            return;
+        }
+        $this->active_bgm_slot = ($this->active_bgm_slot === 0) ? 1 : 0;
+        $this->current_bgm = $bgm_name;
+
+        $incoming->stop();
+        $incoming->stream = $stream;
+        $incoming->stream_paused = $this->bgm_paused;
+        $incoming->volume_db = ($fade_sec > 0.0) ? -36.0 : self::BGM_VOLUME_DB;
+        $incoming->play();
+
+        if ($fade_sec <= 0.0) {
+            if ($outgoing !== null && $outgoing->playing) {
+                $outgoing->stop();
+                $outgoing->volume_db = self::BGM_SILENT_DB;
+            }
+            return;
+        }
+
+        $tw = $this->create_tween()->set_parallel(true);
+        $this->bgm_fade_tween = $tw;
+        $tw->tween_property($incoming, 'volume_db', self::BGM_VOLUME_DB, $fade_sec)->set_trans(Tween::TRANS_SINE)->set_ease(Tween::EASE_OUT);
+        if ($outgoing !== null && $outgoing->playing) {
+            $out_dur = maxf(0.15, $fade_sec * 0.85);
+            $tw->tween_property($outgoing, 'volume_db', self::BGM_SILENT_DB, $out_dur)->set_trans(Tween::TRANS_SINE)->set_ease(Tween::EASE_IN);
+            $tw->finished->connect(function () use ($outgoing): void {
+                if ($outgoing !== $this->_get_active_bgm_player()) {
+                    $outgoing->stop();
+                    $outgoing->volume_db = self::BGM_SILENT_DB;
+                }
+            });
+        }
+    }
+
+    public function stop_bgm(float $fade_sec = 0.28): void
+    {
+        $this->current_bgm = '';
+        if ($this->bgm_fade_tween !== null && $this->bgm_fade_tween->is_valid()) {
+            $this->bgm_fade_tween->kill();
+            $this->bgm_fade_tween = null;
+        }
+
+        if ($fade_sec <= 0.0) {
+            if ($this->bgm_player_a !== null) {
+                $this->bgm_player_a->stop();
+                $this->bgm_player_a->volume_db = self::BGM_SILENT_DB;
+            }
+            if ($this->bgm_player_b !== null) {
+                $this->bgm_player_b->stop();
+                $this->bgm_player_b->volume_db = self::BGM_SILENT_DB;
+            }
+            return;
+        }
+
+        $any_playing = false;
+        $tw = $this->create_tween()->set_parallel(true);
+        if ($this->bgm_player_a !== null && $this->bgm_player_a->playing) {
+            $any_playing = true;
+            $tw->tween_property($this->bgm_player_a, 'volume_db', self::BGM_SILENT_DB, $fade_sec)->set_trans(Tween::TRANS_SINE)->set_ease(Tween::EASE_IN);
+        }
+        if ($this->bgm_player_b !== null && $this->bgm_player_b->playing) {
+            $any_playing = true;
+            $tw->tween_property($this->bgm_player_b, 'volume_db', self::BGM_SILENT_DB, $fade_sec)->set_trans(Tween::TRANS_SINE)->set_ease(Tween::EASE_IN);
+        }
+        if (!$any_playing) {
+            $tw->kill();
+            return;
+        }
+        $this->bgm_fade_tween = $tw;
+        $tw->finished->connect(function (): void {
+            if ($this->current_bgm === '') {
+                if ($this->bgm_player_a !== null) {
+                    $this->bgm_player_a->stop();
+                    $this->bgm_player_a->volume_db = self::BGM_SILENT_DB;
+                }
+                if ($this->bgm_player_b !== null) {
+                    $this->bgm_player_b->stop();
+                    $this->bgm_player_b->volume_db = self::BGM_SILENT_DB;
+                }
+            }
+        });
+    }
+
+    public function set_bgm_enabled(bool $on): void
+    {
+        $this->bgm_enabled = $on;
+        if ($on) {
+            if ($this->desired_bgm !== '') {
+                $this->play_bgm($this->desired_bgm, 0.45);
+            }
+        } else {
+            $this->stop_bgm(0.25);
+        }
+    }
+
+    public function set_bgm_paused(bool $paused): void
+    {
+        $this->bgm_paused = $paused;
+        if ($this->bgm_player_a !== null) {
+            $this->bgm_player_a->stream_paused = $paused;
+        }
+        if ($this->bgm_player_b !== null) {
+            $this->bgm_player_b->stream_paused = $paused;
+        }
+    }
+
+    public function ensure_bgm_playing(): void
+    {
+        if (!$this->bgm_enabled || $this->bgm_paused || $this->desired_bgm === '') {
+            return;
+        }
+        $active = $this->_get_active_bgm_player();
+        if ($active === null || !$active->playing || $this->current_bgm !== $this->desired_bgm) {
+            $this->play_bgm($this->desired_bgm, 0.45);
         }
     }
 
