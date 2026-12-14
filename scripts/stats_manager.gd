@@ -2,6 +2,8 @@ class_name StatsManager
 extends RefCounted
 
 const SAVE_PATH: String = "user://mogudoku_stats.json"
+const SESSION_PATH: String = "user://mogudoku_session.json"
+const SESSION_SCHEMA_VERSION: int = 1
 const TOTAL_STAGES: int = 30
 const DAILY_RADIUS: int = 4
 const FREE_RADII: Array[int] = [2, 3, 4, 5]
@@ -21,6 +23,8 @@ var data: Dictionary = {
 	"stages": {},
 	"daily": {}
 }
+var _cached_session: Dictionary = {}
+var _session_loaded: bool = false
 
 
 func load_data() -> void:
@@ -406,3 +410,65 @@ static func format_time(sec: float) -> String:
 	var mins: int = int(sec) / 60
 	var rem: float = sec - float(mins * 60)
 	return "%02d:%04.1f" % [mins, rem]
+
+
+static func format_time_short(sec: float) -> String:
+	if sec < 0.0:
+		return "--:--"
+	var total: int = maxi(0, int(floorf(sec)))
+	var mins: int = int(total) / 60
+	var secs: int = total % 60
+	return "%02d:%02d" % [mins, secs]
+
+
+func load_session() -> Dictionary:
+	if self._session_loaded:
+		return self._cached_session
+	self._session_loaded = true
+	self._cached_session = {}
+	if not FileAccess.file_exists(SESSION_PATH):
+		return self._cached_session
+	var file: FileAccess = FileAccess.open(SESSION_PATH, FileAccess.READ)
+	if file == null:
+		return self._cached_session
+	var text: String = file.get_as_text()
+	file.close()
+	var parsed = JSON.parse_string(text)
+	if typeof(parsed) != TYPE_DICTIONARY:
+		return self._cached_session
+	var d: Dictionary = parsed
+	if not bool(d.get("active", false)) or int(d.get("version", 0)) != SESSION_SCHEMA_VERSION:
+		return self._cached_session
+	if not d.has("board") or typeof(d["board"]) != TYPE_DICTIONARY:
+		return self._cached_session
+	self._cached_session = d
+	return self._cached_session
+
+
+func has_saved_session() -> bool:
+	return not self.load_session().is_empty()
+
+
+func save_session(session: Dictionary) -> void:
+	session["version"] = SESSION_SCHEMA_VERSION
+	session["active"] = true
+	self._cached_session = session
+	self._session_loaded = true
+	var file: FileAccess = FileAccess.open(SESSION_PATH, FileAccess.WRITE)
+	if file == null:
+		return
+	file.store_string(JSON.stringify(session))
+	file.close()
+
+
+func clear_session() -> void:
+	var had: bool = self.has_saved_session()
+	self._cached_session = {}
+	self._session_loaded = true
+	if not had and not FileAccess.file_exists(SESSION_PATH):
+		return
+	var file: FileAccess = FileAccess.open(SESSION_PATH, FileAccess.WRITE)
+	if file == null:
+		return
+	file.store_string(JSON.stringify({"version": SESSION_SCHEMA_VERSION, "active": false}))
+	file.close()

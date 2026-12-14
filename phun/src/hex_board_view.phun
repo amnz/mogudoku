@@ -20,6 +20,9 @@ class HexBoardView extends Control
     #[Signal('enabled: bool')]
     public Signal $memo_mode_changed;
 
+    #[Signal]
+    public Signal $progress_changed;
+
     #[Signal('sfx_name: string', 'pitch_jitter: float')]
     public Signal $sfx_requested;
 
@@ -453,6 +456,9 @@ class HexBoardView extends Control
         $pitch = ($delta_steps < 0) ? 0.95 : 1.05;
         $this->sfx_pitched_requested->emit('ui_click', $pitch);
         $this->board_rotation_changed->emit($this->rotation_step);
+        if ($this->has_player_progress()) {
+            $this->progress_changed->emit();
+        }
         $this->_mark_all_dirty();
         return $this->rotation_step;
     }
@@ -474,6 +480,9 @@ class HexBoardView extends Control
 
         $this->sfx_pitched_requested->emit('ui_click', 1.00);
         $this->board_rotation_changed->emit($this->rotation_step);
+        if ($this->has_player_progress()) {
+            $this->progress_changed->emit();
+        }
         $this->_mark_all_dirty();
         return $this->rotation_step;
     }
@@ -663,6 +672,259 @@ class HexBoardView extends Control
         $this->memo_mode_changed->emit(false);
         $this->_emit_region_status();
         $this->_mark_all_dirty();
+    }
+
+    private static function _cell_state_to_int(CellState $st): int
+    {
+        return match ($st) {
+            CellState::CROSS => 1,
+            CellState::MOLE => 2,
+            CellState::WRONG_CROSS => 3,
+            default => 0,
+        };
+    }
+
+    private static function _int_to_cell_state(int $val): CellState
+    {
+        return match ($val) {
+            1 => CellState::CROSS,
+            2 => CellState::MOLE,
+            3 => CellState::WRONG_CROSS,
+            default => CellState::EMPTY,
+        };
+    }
+
+    public function has_player_progress(): bool
+    {
+        if ($this->coords->is_empty()) {
+            return false;
+        }
+        for ($i = 0; $i < $this->states->size(); $i++) {
+            if ($this->states[$i] !== CellState::EMPTY) {
+                return true;
+            }
+        }
+        for ($i = 0; $i < $this->memo_cells->size(); $i++) {
+            if ((bool) $this->memo_cells[$i]) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public function get_found_mole_count(): int
+    {
+        $cnt = 0;
+        foreach ($this->states as $st) {
+            if ($st === CellState::MOLE) {
+                $cnt += 1;
+            }
+        }
+        return $cnt;
+    }
+
+    /**
+     * @return GDDictionary<string, mixed>
+     */
+    public function export_session_state(): GDDictionary
+    {
+        /** @var GDArray $ser_coords */
+        $ser_coords = collect();
+        foreach ($this->coords as $v_var) {
+            /** @var Vector2i $v */
+            $v = $v_var;
+            $ser_coords->append(collect([(int) $v->x, (int) $v->y]));
+        }
+
+        /** @var GDArray<int> $ser_regions */
+        $ser_regions = collect();
+        foreach ($this->regions as $r_var) {
+            $ser_regions->append((int) $r_var);
+        }
+
+        /** @var GDArray<int> $ser_solution */
+        $ser_solution = collect();
+        foreach ($this->solution_set->keys() as $cid_var) {
+            $ser_solution->append((int) $cid_var);
+        }
+        $ser_solution->sort();
+
+        /** @var GDArray<int> $ser_states */
+        $ser_states = collect();
+        foreach ($this->states as $st_var) {
+            /** @var CellState $st */
+            $st = $st_var;
+            $ser_states->append(self::_cell_state_to_int($st));
+        }
+
+        /** @var GDArray<int> $ser_memo */
+        $ser_memo = collect();
+        foreach ($this->memo_cells as $mc_var) {
+            $ser_memo->append((bool) $mc_var ? 1 : 0);
+        }
+
+        /** @var GDArray $ser_undo */
+        $ser_undo = collect();
+        foreach ($this->undo_stack as $stroke_var) {
+            /** @var GDArray $stroke */
+            $stroke = $stroke_var;
+            /** @var GDArray $ser_stroke */
+            $ser_stroke = collect();
+            foreach ($stroke as $item_var) {
+                /** @var GDDictionary<string, mixed> $item */
+                $item = $item_var;
+                /** @var CellState $prev_st */
+                $prev_st = $item['prev'];
+                $ser_stroke->append(dict([
+                    'cid' => (int) $item['cid'],
+                    'prev' => self::_cell_state_to_int($prev_st),
+                ]));
+            }
+            if (!$ser_stroke->is_empty()) {
+                $ser_undo->append($ser_stroke);
+            }
+        }
+
+        return dict([
+            'board' => dict([
+                'radius' => $this->hex_radius,
+                'size' => $this->num_moles,
+                'coords' => $ser_coords,
+                'regions' => $ser_regions,
+                'solution' => $ser_solution,
+            ]),
+            'states' => $ser_states,
+            'memo_mode' => $this->memo_mode,
+            'memo_cells' => $ser_memo,
+            'undo_stack' => $ser_undo,
+            'rotation_step' => $this->rotation_step,
+            'found_moles' => $this->get_found_mole_count(),
+            'total_moles' => $this->num_moles,
+        ]);
+    }
+
+    public function restore_session_state(GDDictionary $saved): bool
+    {
+        if (!$saved->has('board') || typeof($saved['board']) !== TYPE_DICTIONARY) {
+            return false;
+        }
+        /** @var GDDictionary<string, mixed> $board */
+        $board = $saved['board'];
+        $radius = (int) ($board['radius'] ?? 0);
+        $size = (int) ($board['size'] ?? 0);
+        if ($radius < 2 || $radius > 5 || $size !== 2 * $radius + 1) {
+            return false;
+        }
+        if (typeof($board['coords'] ?? null) !== TYPE_ARRAY || typeof($board['regions'] ?? null) !== TYPE_ARRAY || typeof($board['solution'] ?? null) !== TYPE_ARRAY) {
+            return false;
+        }
+        /** @var GDArray $raw_coords */
+        $raw_coords = $board['coords'];
+        /** @var GDArray $raw_regions */
+        $raw_regions = $board['regions'];
+        /** @var GDArray $raw_solution */
+        $raw_solution = $board['solution'];
+        $expected_cells = 3 * $radius * $radius + 3 * $radius + 1;
+        if ($raw_coords->size() !== $expected_cells || $raw_regions->size() !== $expected_cells || $raw_solution->size() !== $size) {
+            return false;
+        }
+
+        /** @var GDArray<Vector2i> $parsed_coords */
+        $parsed_coords = collect();
+        foreach ($raw_coords as $pair_var) {
+            if (typeof($pair_var) !== TYPE_ARRAY) {
+                return false;
+            }
+            /** @var GDArray $pair */
+            $pair = $pair_var;
+            if ($pair->size() < 2) {
+                return false;
+            }
+            $parsed_coords->append(new Vector2i((int) $pair[0], (int) $pair[1]));
+        }
+
+        /** @var GDDictionary<string, mixed> $puzzle */
+        $puzzle = dict([
+            'radius' => $radius,
+            'size' => $size,
+            'coords' => $parsed_coords,
+            'regions' => $raw_regions,
+            'solution' => $raw_solution,
+        ]);
+        $this->setup_board($puzzle);
+
+        $m = $this->coords->size();
+        if (typeof($saved['states'] ?? null) === TYPE_ARRAY) {
+            /** @var GDArray $raw_states */
+            $raw_states = $saved['states'];
+            $n_st = mini($m, $raw_states->size());
+            for ($i = 0; $i < $n_st; $i++) {
+                $this->states[$i] = self::_int_to_cell_state((int) $raw_states[$i]);
+            }
+        }
+
+        $has_any_memo = false;
+        if (typeof($saved['memo_cells'] ?? null) === TYPE_ARRAY) {
+            /** @var GDArray $raw_memo */
+            $raw_memo = $saved['memo_cells'];
+            $n_mm = mini($m, $raw_memo->size());
+            for ($i = 0; $i < $n_mm; $i++) {
+                $is_m = ((int) $raw_memo[$i] !== 0) && ($this->states[$i] === CellState::EMPTY);
+                $this->memo_cells[$i] = $is_m;
+                if ($is_m) {
+                    $has_any_memo = true;
+                }
+            }
+        }
+        $this->memo_mode = (bool) ($saved['memo_mode'] ?? false) || $has_any_memo;
+
+        $this->undo_stack->clear();
+        if (typeof($saved['undo_stack'] ?? null) === TYPE_ARRAY) {
+            /** @var GDArray $raw_undo */
+            $raw_undo = $saved['undo_stack'];
+            foreach ($raw_undo as $stroke_var) {
+                if (typeof($stroke_var) !== TYPE_ARRAY) {
+                    continue;
+                }
+                /** @var GDArray $raw_stroke */
+                $raw_stroke = $stroke_var;
+                /** @var GDArray $restored_stroke */
+                $restored_stroke = collect();
+                foreach ($raw_stroke as $item_var) {
+                    if (typeof($item_var) !== TYPE_DICTIONARY) {
+                        continue;
+                    }
+                    /** @var GDDictionary<string, mixed> $item */
+                    $item = $item_var;
+                    $cid = (int) ($item['cid'] ?? -1);
+                    if ($cid >= 0 && $cid < $m) {
+                        $restored_stroke->append(dict([
+                            'cid' => $cid,
+                            'prev' => self::_int_to_cell_state((int) ($item['prev'] ?? 0)),
+                        ]));
+                    }
+                }
+                if (!$restored_stroke->is_empty()) {
+                    $this->undo_stack->append($restored_stroke);
+                }
+            }
+        }
+
+        $rot_step = (((int) ($saved['rotation_step'] ?? 0)) % 6 + 6) % 6;
+        $this->rotation_step = $rot_step;
+        $this->board_angle = (float) $rot_step * (PI / 3.0);
+        $this->board_anim_from = $this->board_angle;
+        $this->board_target_angle = $this->board_angle;
+        $this->board_anim_t = 1.0;
+        $this->_is_rotating = false;
+
+        $this->_update_rotated_centers();
+        $this->_update_conflicts();
+        $this->board_rotation_changed->emit($this->rotation_step);
+        $this->memo_mode_changed->emit($this->memo_mode);
+        $this->_emit_region_status();
+        $this->_mark_all_dirty();
+        return true;
     }
 
     private function _mark_terrain_dirty(): void
@@ -907,6 +1169,7 @@ class HexBoardView extends Control
                         } elseif ($this->is_dragging && !$this->current_stroke_undo->is_empty()) {
                             $this->undo_stack->append($this->current_stroke_undo);
                             $this->_emit_region_status();
+                            $this->progress_changed->emit();
                         }
                         $this->pointer_down = false;
                         $this->is_dragging = false;
@@ -972,6 +1235,7 @@ class HexBoardView extends Control
             $this->cell_bounce_v[$cid] = 4.5;
             $this->sfx_pitched_requested->emit('ui_click', 0.90);
         }
+        $this->progress_changed->emit();
         $this->_mark_all_dirty();
     }
 
@@ -1000,6 +1264,7 @@ class HexBoardView extends Control
             $this->sfx_requested->emit('erase_cross', 0.05);
         }
         $this->_emit_region_status();
+        $this->progress_changed->emit();
         $this->_mark_all_dirty();
     }
 
@@ -1080,6 +1345,7 @@ class HexBoardView extends Control
                 $this->_vibrate(55, 255);
                 $this->sfx_requested->emit('error', 0.0);
                 $this->_emit_region_status();
+                $this->progress_changed->emit();
                 $this->_mark_all_dirty();
                 return;
             }
@@ -1145,6 +1411,9 @@ class HexBoardView extends Control
         }
         $this->_emit_region_status();
         $this->_check_win();
+        if (!$this->is_solved) {
+            $this->progress_changed->emit();
+        }
         $this->_mark_all_dirty();
     }
 
@@ -1160,19 +1429,19 @@ class HexBoardView extends Control
             /** @var GDDictionary<string, mixed> $item */
             $item = $changes[$i];
             $cid = (int) $item['cid'];
-            if ($this->states[$cid] === CellState::WRONG_CROSS) {
-                continue;
+            if ($this->states[$cid] !== CellState::WRONG_CROSS) {
+                /** @var CellState $prev */
+                $prev = $item['prev'];
+                $this->states[$cid] = $prev;
+                $this->cell_reveal_delay[$cid] = 0.0;
+                $this->cell_scales[$cid] = 0.8;
+                $this->cell_bounce_v[$cid] = 5.0;
             }
-            /** @var CellState $prev */
-            $prev = $item['prev'];
-            $this->states[$cid] = $prev;
-            $this->cell_reveal_delay[$cid] = 0.0;
-            $this->cell_scales[$cid] = 0.8;
-            $this->cell_bounce_v[$cid] = 5.0;
         }
         $this->sfx_requested->emit('undo', 0.04);
         $this->_update_conflicts();
         $this->_emit_region_status();
+        $this->progress_changed->emit();
         $this->_mark_all_dirty();
         return true;
     }
@@ -1198,6 +1467,7 @@ class HexBoardView extends Control
         $this->undo_stack->append($changes);
         $this->sfx_requested->emit('erase_cross', 0.04);
         $this->_emit_region_status();
+        $this->progress_changed->emit();
         $this->_mark_all_dirty();
         return true;
     }

@@ -3,6 +3,8 @@
 class StatsManager extends RefCounted
 {
     public const string SAVE_PATH = 'user://mogudoku_stats.json';
+    public const string SESSION_PATH = 'user://mogudoku_session.json';
+    public const int SESSION_SCHEMA_VERSION = 1;
     public const int TOTAL_STAGES = 30;
     public const int DAILY_RADIUS = 4; // Width 9 (61 cells, 9 moles)
 
@@ -26,6 +28,10 @@ class StatsManager extends RefCounted
         'stages' => [],
         'daily' => [],
     ];
+
+    /** @var GDDictionary<string, mixed> */
+    private GDDictionary|array $_cached_session = [];
+    private bool $_session_loaded = false;
 
     public function load_data(): void
     {
@@ -557,5 +563,98 @@ class StatsManager extends RefCounted
         $mins = intdiv((int) $sec, 60);
         $rem = $sec - (float) ($mins * 60);
         return sprintf('%02d:%04.1f', $mins, $rem);
+    }
+
+    public static function format_time_short(float $sec): string
+    {
+        if ($sec < 0.0) {
+            return '--:--';
+        }
+        $total = maxi(0, (int) floorf($sec));
+        $mins = intdiv($total, 60);
+        $secs = $total % 60;
+        return sprintf('%02d:%02d', $mins, $secs);
+    }
+
+    // --- IN-PROGRESS GAME SESSION AUTOSAVE ---
+
+    /**
+     * @return GDDictionary<string, mixed>
+     */
+    public function load_session(): GDDictionary
+    {
+        if ($this->_session_loaded) {
+            return $this->_cached_session;
+        }
+        $this->_session_loaded = true;
+        $this->_cached_session = dict();
+
+        if (!FileAccess::file_exists(self::SESSION_PATH)) {
+            return $this->_cached_session;
+        }
+        /** @var ?FileAccess $file */
+        $file = FileAccess::open(self::SESSION_PATH, FileAccess::READ);
+        if ($file === null) {
+            return $this->_cached_session;
+        }
+        /** @var string $text */
+        $text = $file->get_as_text();
+        $file->close();
+
+        $parsed = JSON::parse_string($text);
+        if (typeof($parsed) !== TYPE_DICTIONARY) {
+            return $this->_cached_session;
+        }
+        /** @var GDDictionary<string, mixed> $d */
+        $d = $parsed;
+        if (!(bool) ($d['active'] ?? false) || (int) ($d['version'] ?? 0) !== self::SESSION_SCHEMA_VERSION) {
+            return $this->_cached_session;
+        }
+        if (!$d->has('board') || typeof($d['board']) !== TYPE_DICTIONARY) {
+            return $this->_cached_session;
+        }
+        $this->_cached_session = $d;
+        return $this->_cached_session;
+    }
+
+    public function has_saved_session(): bool
+    {
+        return !$this->load_session()->is_empty();
+    }
+
+    public function save_session(GDDictionary $session): void
+    {
+        $session['version'] = self::SESSION_SCHEMA_VERSION;
+        $session['active'] = true;
+        $this->_cached_session = $session;
+        $this->_session_loaded = true;
+
+        /** @var ?FileAccess $file */
+        $file = FileAccess::open(self::SESSION_PATH, FileAccess::WRITE);
+        if ($file === null) {
+            return;
+        }
+        $file->store_string(JSON::stringify($session));
+        $file->close();
+    }
+
+    public function clear_session(): void
+    {
+        $had = $this->has_saved_session();
+        $this->_cached_session = dict();
+        $this->_session_loaded = true;
+        if (!$had && !FileAccess::file_exists(self::SESSION_PATH)) {
+            return;
+        }
+        /** @var ?FileAccess $file */
+        $file = FileAccess::open(self::SESSION_PATH, FileAccess::WRITE);
+        if ($file === null) {
+            return;
+        }
+        $file->store_string(JSON::stringify(dict([
+            'version' => self::SESSION_SCHEMA_VERSION,
+            'active' => false,
+        ])));
+        $file->close();
     }
 }

@@ -7,6 +7,7 @@ signal correct_mole_placed(region_id: int)
 signal puzzle_solved
 signal board_rotation_changed(rotation_step: int)
 signal memo_mode_changed(enabled: bool)
+signal progress_changed
 signal sfx_requested(sfx_name: String, pitch_jitter: float)
 signal sfx_pitched_requested(sfx_name: String, pitch: float)
 
@@ -239,6 +240,8 @@ func rotate_board_step(delta_steps: int) -> int:
 	var pitch: float = 0.95 if delta_steps < 0 else 1.05
 	self.sfx_pitched_requested.emit("ui_click", pitch)
 	self.board_rotation_changed.emit(self.rotation_step)
+	if self.has_player_progress():
+		self.progress_changed.emit()
 	self._mark_all_dirty()
 	return self.rotation_step
 
@@ -255,6 +258,8 @@ func reset_board_rotation() -> int:
 	self._start_rotation_anim()
 	self.sfx_pitched_requested.emit("ui_click", 1.00)
 	self.board_rotation_changed.emit(self.rotation_step)
+	if self.has_player_progress():
+		self.progress_changed.emit()
 	self._mark_all_dirty()
 	return self.rotation_step
 
@@ -398,6 +403,178 @@ func setup_board(puzzle: Dictionary) -> void:
 	self.memo_mode_changed.emit(false)
 	self._emit_region_status()
 	self._mark_all_dirty()
+
+
+static func _cell_state_to_int(st: CellState.Type) -> int:
+	match st:
+		CellState.CROSS:
+			return 1
+		CellState.MOLE:
+			return 2
+		CellState.WRONG_CROSS:
+			return 3
+		_:
+			return 0
+
+
+static func _int_to_cell_state(val: int) -> CellState.Type:
+	match val:
+		1:
+			return CellState.CROSS
+		2:
+			return CellState.MOLE
+		3:
+			return CellState.WRONG_CROSS
+		_:
+			return CellState.EMPTY
+
+
+func has_player_progress() -> bool:
+	if self.coords.is_empty():
+		return false
+	for i in range(0, self.states.size()):
+		if self.states[i] != CellState.EMPTY:
+			return true
+	for i in range(0, self.memo_cells.size()):
+		if bool(self.memo_cells[i]):
+			return true
+	return false
+
+
+func get_found_mole_count() -> int:
+	var cnt: int = 0
+	for st: CellState.Type in self.states:
+		if st == CellState.MOLE:
+			cnt += 1
+	return cnt
+
+
+func export_session_state() -> Dictionary:
+	var ser_coords: Array = []
+	for v_var: Vector2i in self.coords:
+		var v: Vector2i = v_var
+		ser_coords.append([int(v.x), int(v.y)])
+	var ser_regions: Array[int] = []
+	for r_var: int in self.regions:
+		ser_regions.append(int(r_var))
+	var ser_solution: Array[int] = []
+	for cid_var in self.solution_set.keys():
+		ser_solution.append(int(cid_var))
+	ser_solution.sort()
+	var ser_states: Array[int] = []
+	for st_var: CellState.Type in self.states:
+		var st: CellState.Type = st_var
+		ser_states.append(_cell_state_to_int(st))
+	var ser_memo: Array[int] = []
+	for mc_var: bool in self.memo_cells:
+		ser_memo.append(1 if bool(mc_var) else 0)
+	var ser_undo: Array = []
+	for stroke_var in self.undo_stack:
+		var stroke: Array = stroke_var
+		var ser_stroke: Array = []
+		for item_var in stroke:
+			var item: Dictionary = item_var
+			var prev_st: CellState.Type = item["prev"]
+			ser_stroke.append({"cid": int(item["cid"]), "prev": _cell_state_to_int(prev_st)})
+		if not ser_stroke.is_empty():
+			ser_undo.append(ser_stroke)
+	return {
+		"board": {
+		"radius": self.hex_radius,
+		"size": self.num_moles,
+		"coords": ser_coords,
+		"regions": ser_regions,
+		"solution": ser_solution
+	},
+		"states": ser_states,
+		"memo_mode": self.memo_mode,
+		"memo_cells": ser_memo,
+		"undo_stack": ser_undo,
+		"rotation_step": self.rotation_step,
+		"found_moles": self.get_found_mole_count(),
+		"total_moles": self.num_moles
+	}
+
+
+func restore_session_state(saved: Dictionary) -> bool:
+	if not saved.has("board") or typeof(saved["board"]) != TYPE_DICTIONARY:
+		return false
+	var board: Dictionary = saved["board"]
+	var radius: int = int(board.get("radius", 0))
+	var size: int = int(board.get("size", 0))
+	if radius < 2 or radius > 5 or size != 2 * radius + 1:
+		return false
+	if typeof(board.get("coords", null)) != TYPE_ARRAY or typeof(board.get("regions", null)) != TYPE_ARRAY or typeof(board.get("solution", null)) != TYPE_ARRAY:
+		return false
+	var raw_coords: Array = board["coords"]
+	var raw_regions: Array = board["regions"]
+	var raw_solution: Array = board["solution"]
+	var expected_cells: int = 3 * radius * radius + 3 * radius + 1
+	if raw_coords.size() != expected_cells or raw_regions.size() != expected_cells or raw_solution.size() != size:
+		return false
+	var parsed_coords: Array[Vector2i] = []
+	for pair_var in raw_coords:
+		if typeof(pair_var) != TYPE_ARRAY:
+			return false
+		var pair: Array = pair_var
+		if pair.size() < 2:
+			return false
+		parsed_coords.append(Vector2i(int(pair[0]), int(pair[1])))
+	var puzzle: Dictionary = {
+		"radius": radius,
+		"size": size,
+		"coords": parsed_coords,
+		"regions": raw_regions,
+		"solution": raw_solution
+	}
+	self.setup_board(puzzle)
+	var m: int = self.coords.size()
+	if typeof(saved.get("states", null)) == TYPE_ARRAY:
+		var raw_states: Array = saved["states"]
+		var n_st: int = mini(m, raw_states.size())
+		for i in range(0, n_st):
+			self.states[i] = _int_to_cell_state(int(raw_states[i]))
+	var has_any_memo: bool = false
+	if typeof(saved.get("memo_cells", null)) == TYPE_ARRAY:
+		var raw_memo: Array = saved["memo_cells"]
+		var n_mm: int = mini(m, raw_memo.size())
+		for i in range(0, n_mm):
+			var is_m: bool = int(raw_memo[i]) != 0 and self.states[i] == CellState.EMPTY
+			self.memo_cells[i] = is_m
+			if is_m:
+				has_any_memo = true
+	self.memo_mode = bool(saved.get("memo_mode", false)) or has_any_memo
+	self.undo_stack.clear()
+	if typeof(saved.get("undo_stack", null)) == TYPE_ARRAY:
+		var raw_undo: Array = saved["undo_stack"]
+		for stroke_var in raw_undo:
+			if typeof(stroke_var) != TYPE_ARRAY:
+				continue
+			var raw_stroke: Array = stroke_var
+			var restored_stroke: Array = []
+			for item_var in raw_stroke:
+				if typeof(item_var) != TYPE_DICTIONARY:
+					continue
+				var item: Dictionary = item_var
+				var cid: int = int(item.get("cid", -1))
+				if cid >= 0 and cid < m:
+					restored_stroke.append({"cid": cid, "prev": _int_to_cell_state(int(item.get("prev", 0)))})
+			if not restored_stroke.is_empty():
+				self.undo_stack.append(restored_stroke)
+	var rot_step: int = (int(saved.get("rotation_step", 0)) % 6 + 6) % 6
+	self.rotation_step = rot_step
+	self.board_angle = float(rot_step) * (PI / 3.0)
+	self.board_anim_from = self.board_angle
+	self.board_target_angle = self.board_angle
+	self.board_anim_t = 1.0
+	self._is_rotating = false
+	self._update_rotated_centers()
+	self._update_conflicts()
+	self.board_rotation_changed.emit(self.rotation_step)
+	self.memo_mode_changed.emit(self.memo_mode)
+	self._emit_region_status()
+	self._mark_all_dirty()
+	return true
 
 
 func _mark_terrain_dirty() -> void:
@@ -576,6 +753,7 @@ func _gui_input(event: InputEvent) -> void:
 					elif self.is_dragging and not self.current_stroke_undo.is_empty():
 						self.undo_stack.append(self.current_stroke_undo)
 						self._emit_region_status()
+						self.progress_changed.emit()
 					self.pointer_down = false
 					self.is_dragging = false
 					self.active_cell = -1
@@ -622,6 +800,7 @@ func _trigger_memo_tap(cid: int) -> void:
 		self.cell_scales[cid] = 0.92
 		self.cell_bounce_v[cid] = 4.5
 		self.sfx_pitched_requested.emit("ui_click", 0.90)
+	self.progress_changed.emit()
 	self._mark_all_dirty()
 
 
@@ -646,6 +825,7 @@ func _trigger_tap(cid: int) -> void:
 		self.cell_bounce_v[cid] = 5.5
 		self.sfx_requested.emit("erase_cross", 0.05)
 	self._emit_region_status()
+	self.progress_changed.emit()
 	self._mark_all_dirty()
 
 
@@ -711,6 +891,7 @@ func _trigger_long_press(cid: int) -> void:
 			self._vibrate(55, 255)
 			self.sfx_requested.emit("error", 0.0)
 			self._emit_region_status()
+			self.progress_changed.emit()
 			self._mark_all_dirty()
 			return
 		changes.append({"cid": cid, "prev": cur})
@@ -758,6 +939,8 @@ func _trigger_long_press(cid: int) -> void:
 			self.correct_mole_placed.emit(int(self.regions[cid]))
 	self._emit_region_status()
 	self._check_win()
+	if not self.is_solved:
+		self.progress_changed.emit()
 	self._mark_all_dirty()
 
 
@@ -770,17 +953,17 @@ func undo() -> bool:
 	while i >= 0:
 		var item: Dictionary = changes[i]
 		var cid: int = int(item["cid"])
-		if self.states[cid] == CellState.WRONG_CROSS:
-			continue
-		var prev: CellState.Type = item["prev"]
-		self.states[cid] = prev
-		self.cell_reveal_delay[cid] = 0.0
-		self.cell_scales[cid] = 0.8
-		self.cell_bounce_v[cid] = 5.0
+		if self.states[cid] != CellState.WRONG_CROSS:
+			var prev: CellState.Type = item["prev"]
+			self.states[cid] = prev
+			self.cell_reveal_delay[cid] = 0.0
+			self.cell_scales[cid] = 0.8
+			self.cell_bounce_v[cid] = 5.0
 		i -= 1
 	self.sfx_requested.emit("undo", 0.04)
 	self._update_conflicts()
 	self._emit_region_status()
+	self.progress_changed.emit()
 	self._mark_all_dirty()
 	return true
 
@@ -800,6 +983,7 @@ func clear_normal_crosses() -> bool:
 	self.undo_stack.append(changes)
 	self.sfx_requested.emit("erase_cross", 0.04)
 	self._emit_region_status()
+	self.progress_changed.emit()
 	self._mark_all_dirty()
 	return true
 
