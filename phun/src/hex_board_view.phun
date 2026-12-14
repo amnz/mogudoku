@@ -23,6 +23,9 @@ class HexBoardView extends Control
     #[Signal]
     public Signal $progress_changed;
 
+    #[Signal('stage: int', 'message: string')]
+    public Signal $hint_state_changed;
+
     #[Signal('sfx_name: string', 'pitch_jitter: float')]
     public Signal $sfx_requested;
 
@@ -259,6 +262,17 @@ class HexBoardView extends Control
     public GDArray|array $memo_afterimage_cells = [];
     public float $memo_afterimage_timer = 0.0;
 
+    // 2-stage logical hint state (0 = OFF, 1 = focus group only, 2 = conclusion cells + reason)
+    public int $hint_stage = 0;
+    public GDDictionary|array $active_hint = [];
+    public GDDictionary|array $hint_focus_set = [];
+    public GDDictionary|array $hint_target_set = [];
+    /** @var GDArray<int> */
+    public GDArray|array $hint_outline_cells = [];
+    /** @var GDArray<int> */
+    public GDArray|array $hint_target_cells = [];
+    public string $hint_target_action = 'cross';
+
     public bool $pointer_down = false;
     public Vector2 $pointer_start_pos = Vector2::ZERO;
     public Vector2 $last_drag_pos = Vector2::ZERO;
@@ -433,6 +447,7 @@ class HexBoardView extends Control
         } else {
             $this->memo_afterimage_cells->clear();
             $this->memo_afterimage_timer = 0.0;
+            $this->clear_hint(false);
         }
 
         $this->memo_mode = $enabled;
@@ -645,6 +660,13 @@ class HexBoardView extends Control
         $this->memo_cells->fill(false);
         $this->memo_afterimage_cells->clear();
         $this->memo_afterimage_timer = 0.0;
+        $this->hint_stage = 0;
+        $this->active_hint = dict();
+        $this->hint_focus_set->clear();
+        $this->hint_target_set->clear();
+        $this->hint_outline_cells->clear();
+        $this->hint_target_cells->clear();
+        $this->hint_target_action = 'cross';
 
         $this->undo_stack->clear();
         $this->domino_sfx_queue->clear();
@@ -670,8 +692,426 @@ class HexBoardView extends Control
         $this->_rebuild_geometry_cache();
         $this->board_rotation_changed->emit($this->rotation_step);
         $this->memo_mode_changed->emit(false);
+        $this->hint_state_changed->emit(0, '');
         $this->_emit_region_status();
         $this->_mark_all_dirty();
+    }
+
+    // =========================================================================
+    // 2-STAGE LOGICAL HINT ENGINE
+    // =========================================================================
+    public function clear_hint(bool $play_sfx = false): void
+    {
+        if ($this->hint_stage === 0 && $this->active_hint->is_empty()) {
+            return;
+        }
+        $this->hint_stage = 0;
+        $this->active_hint = dict();
+        $this->hint_focus_set->clear();
+        $this->hint_target_set->clear();
+        $this->hint_outline_cells->clear();
+        $this->hint_target_cells->clear();
+        $this->hint_target_action = 'cross';
+        if ($play_sfx) {
+            $this->sfx_requested->emit('ui_click', 0.04);
+        }
+        $this->hint_state_changed->emit(0, '');
+        $this->_mark_all_dirty();
+    }
+
+    public function show_hint_stage1(GDDictionary $hint): void
+    {
+        if ($hint->is_empty() || $this->is_solved || $this->coords->is_empty()) {
+            return;
+        }
+        if ($this->memo_mode) {
+            $this->set_memo_mode(false);
+        }
+        $this->active_hint = $hint;
+        $this->hint_stage = 1;
+        $this->_rebuild_hint_lookup_sets();
+        $this->sfx_pitched_requested->emit('ui_click', 1.12);
+        $this->hint_state_changed->emit(1, (string) ($hint['msg_stage1'] ?? ''));
+        $this->_mark_all_dirty();
+    }
+
+    public function advance_hint_to_stage2(): void
+    {
+        if ($this->hint_stage !== 1 || $this->active_hint->is_empty()) {
+            return;
+        }
+        $this->hint_stage = 2;
+        $this->sfx_pitched_requested->emit('ui_click', 1.24);
+        $this->hint_state_changed->emit(2, (string) ($this->active_hint['msg_stage2'] ?? ''));
+        $this->_mark_all_dirty();
+    }
+
+    private function _rebuild_hint_lookup_sets(): void
+    {
+        $this->hint_focus_set->clear();
+        $this->hint_target_set->clear();
+        $this->hint_outline_cells->clear();
+        $this->hint_target_cells->clear();
+        $this->hint_target_action = (string) ($this->active_hint['target_action'] ?? 'cross');
+
+        if (typeof($this->active_hint['focus_cells'] ?? null) === TYPE_ARRAY) {
+            /** @var GDArray $fc */
+            $fc = $this->active_hint['focus_cells'];
+            foreach ($fc as $cid_var) {
+                $this->hint_focus_set[(int) $cid_var] = true;
+            }
+        }
+        if (typeof($this->active_hint['outline_cells'] ?? null) === TYPE_ARRAY) {
+            /** @var GDArray $oc */
+            $oc = $this->active_hint['outline_cells'];
+            foreach ($oc as $cid_var) {
+                $this->hint_outline_cells->append((int) $cid_var);
+            }
+        }
+        if (typeof($this->active_hint['target_cells'] ?? null) === TYPE_ARRAY) {
+            /** @var GDArray $tc */
+            $tc = $this->active_hint['target_cells'];
+            foreach ($tc as $cid_var) {
+                $cid = (int) $cid_var;
+                $this->hint_target_set[$cid] = true;
+                $this->hint_target_cells->append($cid);
+            }
+        }
+    }
+
+    /**
+     * Computes the next human-readable deduction step from the current board state.
+     *
+     * @return GDDictionary<string, mixed>
+     */
+    public function compute_next_hint(): GDDictionary
+    {
+        $m = $this->coords->size();
+        if ($this->is_solved || $m === 0) {
+            return dict();
+        }
+        $d = $this->num_moles;
+        $r_rad = $this->hex_radius;
+
+        /** @var GDArray $reg_groups */
+        $reg_groups = collect();
+        for ($_i = 0; $_i < $d; $_i++) {
+            $reg_groups->append(collect());
+        }
+        /** @var GDArray $axes */
+        $axes = collect();
+        for ($_ax = 0; $_ax < 3; $_ax++) {
+            /** @var GDArray $ax_lines */
+            $ax_lines = collect();
+            for ($_li = 0; $_li < $d; $_li++) {
+                $ax_lines->append(collect());
+            }
+            $axes->append($ax_lines);
+        }
+        /** @var GDArray $axis_cell_line */
+        $axis_cell_line = collect();
+        for ($_ax = 0; $_ax < 3; $_ax++) {
+            /** @var GDArray<int> $lut */
+            $lut = collect();
+            $lut->resize($m);
+            $lut->fill(0);
+            $axis_cell_line->append($lut);
+        }
+
+        for ($cid = 0; $cid < $m; $cid++) {
+            $rid = (int) $this->regions[$cid];
+            if ($rid >= 0 && $rid < $d) {
+                $reg_groups[$rid]->append($cid);
+            }
+            /** @var Vector2i $v */
+            $v = $this->coords[$cid];
+            $lq = (int) $v->x + $r_rad;
+            $lr = (int) $v->y + $r_rad;
+            $ls = (-(int) $v->x - (int) $v->y) + $r_rad;
+            $axes[0][$lq]->append($cid);
+            $axes[1][$lr]->append($cid);
+            $axes[2][$ls]->append($cid);
+            $axis_cell_line[0][$cid] = $lq;
+            $axis_cell_line[1][$cid] = $lr;
+            $axis_cell_line[2][$cid] = $ls;
+        }
+
+        // Step 0a: Check for wrongly trampled solution cells
+        /** @var GDArray<int> $wrong_crossed */
+        $wrong_crossed = collect();
+        foreach ($this->solution_set->keys() as $sol_var) {
+            $scid = (int) $sol_var;
+            if ($scid >= 0 && $scid < $m && $this->states[$scid] === CellState::CROSS) {
+                $wrong_crossed->append($scid);
+            }
+        }
+        if (!$wrong_crossed->is_empty()) {
+            $wcid = (int) $wrong_crossed[0];
+            $wrid = (int) $this->regions[$wcid];
+            /** @var GDArray $focus */
+            $focus = $reg_groups[$wrid]->duplicate();
+            return dict([
+                'kind' => 'wrong_cross',
+                'focus_cells' => $focus,
+                'outline_cells' => $focus,
+                'target_cells' => collect([$wcid]),
+                'target_action' => 'uncross',
+                'msg_stage1' => 'この色エリア、草をふみすぎているマスがあるかも…',
+                'msg_stage2' => '点滅マスにモグラがいるよ！タップで草をもどそう',
+            ]);
+        }
+
+        // Step 0b: Check for uncrossed cells sharing a constraint with an already placed mole
+        for ($cid = 0; $cid < $m; $cid++) {
+            if ($this->states[$cid] !== CellState::MOLE) {
+                continue;
+            }
+            /** @var GDArray<int> $elim */
+            $elim = collect();
+            for ($j = 0; $j < $m; $j++) {
+                if ($j !== $cid && $this->states[$j] === CellState::EMPTY && $this->_cells_share_constraint($cid, $j)) {
+                    $elim->append($j);
+                }
+            }
+            if (!$elim->is_empty()) {
+                return dict([
+                    'kind' => 'trivial_cross',
+                    'focus_cells' => collect([$cid]),
+                    'outline_cells' => collect([$cid]),
+                    'target_cells' => $elim,
+                    'target_action' => 'cross',
+                    'msg_stage1' => '見つけたモグラのまわりを整理できそうだよ！',
+                    'msg_stage2' => 'モグラと同じ列・色の点滅マスは草をふめるよ',
+                ]);
+            }
+        }
+
+        // Build unified groups list: 0..d-1 are regions, d..4d-1 are lines
+        /** @var GDArray $all_groups */
+        $all_groups = collect();
+        /** @var GDArray<bool> $group_is_region */
+        $group_is_region = collect();
+        for ($r = 0; $r < $d; $r++) {
+            $all_groups->append($reg_groups[$r]);
+            $group_is_region->append(true);
+        }
+        for ($ax = 0; $ax < 3; $ax++) {
+            for ($li = 0; $li < $d; $li++) {
+                $all_groups->append($axes[$ax][$li]);
+                $group_is_region->append(false);
+            }
+        }
+        $group_count = $all_groups->size();
+
+        /** @var GDArray<bool> $group_solved */
+        $group_solved = collect();
+        $group_solved->resize($group_count);
+        $group_solved->fill(false);
+        for ($gi = 0; $gi < $group_count; $gi++) {
+            foreach ($all_groups[$gi] as $c_var) {
+                if ($this->states[(int) $c_var] === CellState::MOLE) {
+                    $group_solved[$gi] = true;
+                    break;
+                }
+            }
+        }
+
+        // Step 1: Single remaining empty cell in a region or line
+        for ($gi = 0; $gi < $group_count; $gi++) {
+            if ($group_solved[$gi]) {
+                continue;
+            }
+            /** @var GDArray<int> $cands */
+            $cands = collect();
+            foreach ($all_groups[$gi] as $c_var) {
+                $cid = (int) $c_var;
+                if ($this->states[$cid] === CellState::EMPTY) {
+                    $cands->append($cid);
+                }
+            }
+            if ($cands->size() === 1) {
+                $is_reg = (bool) $group_is_region[$gi];
+                /** @var GDArray $focus */
+                $focus = $all_groups[$gi]->duplicate();
+                return dict([
+                    'kind' => $is_reg ? 'single_region' : 'single_line',
+                    'focus_cells' => $focus,
+                    'outline_cells' => $focus,
+                    'target_cells' => $cands,
+                    'target_action' => 'mole',
+                    'msg_stage1' => $is_reg ? 'この色エリアに注目してみよう！' : 'この1列に注目してみよう！',
+                    'msg_stage2' => $is_reg ? 'この色エリアは残り1マス！長押しで引っこ抜こう' : 'この1列は残り1マス！長押しで引っこ抜こう',
+                ]);
+            }
+        }
+
+        // Step 2: Common-conflict elimination (prefer smallest candidate group)
+        $best_cc_cand_cnt = 9999;
+        /** @var GDDictionary<string, mixed> $best_cc */
+        $best_cc = dict();
+        for ($gi = 0; $gi < $group_count; $gi++) {
+            if ($group_solved[$gi]) {
+                continue;
+            }
+            /** @var GDArray<int> $cands */
+            $cands = collect();
+            foreach ($all_groups[$gi] as $c_var) {
+                $cid = (int) $c_var;
+                if ($this->states[$cid] === CellState::EMPTY) {
+                    $cands->append($cid);
+                }
+            }
+            if ($cands->size() < 2 || $cands->size() >= $best_cc_cand_cnt) {
+                continue;
+            }
+            /** @var GDArray<int> $targets */
+            $targets = collect();
+            for ($t = 0; $t < $m; $t++) {
+                if ($this->states[$t] !== CellState::EMPTY || $cands->has($t)) {
+                    continue;
+                }
+                $all_hit = true;
+                foreach ($cands as $c_var) {
+                    if (!$this->_cells_share_constraint((int) $c_var, $t)) {
+                        $all_hit = false;
+                        break;
+                    }
+                }
+                if ($all_hit) {
+                    $targets->append($t);
+                }
+            }
+            if (!$targets->is_empty()) {
+                $is_reg = (bool) $group_is_region[$gi];
+                /** @var GDArray $focus */
+                $focus = $all_groups[$gi]->duplicate();
+                $best_cc_cand_cnt = $cands->size();
+                $best_cc = dict([
+                    'kind' => 'common_conflict',
+                    'focus_cells' => $focus,
+                    'outline_cells' => $cands,
+                    'target_cells' => $targets,
+                    'target_action' => 'cross',
+                    'msg_stage1' => $is_reg ? 'この色エリアの残りマスに注目してみよう！' : 'この1列の残りマスに注目してみよう！',
+                    'msg_stage2' => '白枠のどこに置いても点滅マスは草をふめるよ',
+                ]);
+                if ($best_cc_cand_cnt === 2 && $is_reg) {
+                    break;
+                }
+            }
+        }
+        if (!$best_cc->is_empty()) {
+            return $best_cc;
+        }
+
+        // Step 2.5: 2-Region in 2-Line subset (Hall Pair)
+        for ($ax_idx = 0; $ax_idx < 3; $ax_idx++) {
+            /** @var GDArray $ax_lines */
+            $ax_lines = $axes[$ax_idx];
+            /** @var GDArray<int> $lut */
+            $lut = $axis_cell_line[$ax_idx];
+            /** @var GDArray $cand_regs */
+            $cand_regs = collect();
+            for ($r = 0; $r < $d; $r++) {
+                if ($group_solved[$r]) {
+                    continue;
+                }
+                /** @var GDArray<int> $lset */
+                $lset = collect();
+                foreach ($reg_groups[$r] as $c_var) {
+                    $cid = (int) $c_var;
+                    if ($this->states[$cid] === CellState::EMPTY) {
+                        $li = (int) $lut[$cid];
+                        if (!$lset->has($li)) {
+                            $lset->append($li);
+                        }
+                    }
+                }
+                if (!$lset->is_empty() && $lset->size() <= 2) {
+                    $cand_regs->append(dict(['r' => $r, 'lines' => $lset]));
+                }
+            }
+
+            for ($i = 0; $i < $cand_regs->size(); $i++) {
+                for ($j = $i + 1; $j < $cand_regs->size(); $j++) {
+                    $r1 = (int) $cand_regs[$i]['r'];
+                    $r2 = (int) $cand_regs[$j]['r'];
+                    /** @var GDArray $union */
+                    $union = $cand_regs[$i]['lines']->duplicate();
+                    foreach ($cand_regs[$j]['lines'] as $li_var) {
+                        $li = (int) $li_var;
+                        if (!$union->has($li)) {
+                            $union->append($li);
+                        }
+                    }
+                    if ($union->size() === 2) {
+                        /** @var GDArray<int> $targets */
+                        $targets = collect();
+                        /** @var GDArray<int> $focus */
+                        $focus = collect();
+                        /** @var GDArray<int> $outlines */
+                        $outlines = collect();
+                        foreach ($reg_groups[$r1] as $c_var) {
+                            $cid = (int) $c_var;
+                            $focus->append($cid);
+                            if ($this->states[$cid] === CellState::EMPTY) {
+                                $outlines->append($cid);
+                            }
+                        }
+                        foreach ($reg_groups[$r2] as $c_var) {
+                            $cid = (int) $c_var;
+                            $focus->append($cid);
+                            if ($this->states[$cid] === CellState::EMPTY) {
+                                $outlines->append($cid);
+                            }
+                        }
+                        foreach ($union as $li_var) {
+                            $li = (int) $li_var;
+                            foreach ($ax_lines[$li] as $c_var) {
+                                $cid = (int) $c_var;
+                                if (!$focus->has($cid)) {
+                                    $focus->append($cid);
+                                }
+                                if ($this->states[$cid] === CellState::EMPTY && (int) $this->regions[$cid] !== $r1 && (int) $this->regions[$cid] !== $r2) {
+                                    $targets->append($cid);
+                                }
+                            }
+                        }
+                        if (!$targets->is_empty()) {
+                            return dict([
+                                'kind' => 'pair_elim',
+                                'focus_cells' => $focus,
+                                'outline_cells' => $outlines,
+                                'target_cells' => $targets,
+                                'target_action' => 'cross',
+                                'msg_stage1' => 'この2つの色エリアと2本の列に注目してみよう！',
+                                'msg_stage2' => 'この2色はこの2列でうまるから点滅マスは草をふめるよ',
+                            ]);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Step 3: Safe fallback to an unfound solution cell
+        foreach ($this->solution_set->keys() as $sol_var) {
+            $scid = (int) $sol_var;
+            if ($scid >= 0 && $scid < $m && $this->states[$scid] !== CellState::MOLE) {
+                $srid = (int) $this->regions[$scid];
+                /** @var GDArray $focus */
+                $focus = $reg_groups[$srid]->duplicate();
+                return dict([
+                    'kind' => 'fallback_mole',
+                    'focus_cells' => $focus,
+                    'outline_cells' => $focus,
+                    'target_cells' => collect([$scid]),
+                    'target_action' => 'mole',
+                    'msg_stage1' => 'この色エリアに注目してみよう！',
+                    'msg_stage2' => '点滅マスにモグラがかくれているよ！',
+                ]);
+            }
+        }
+        return dict();
     }
 
     private static function _cell_state_to_int(CellState $st): int
@@ -977,8 +1417,8 @@ class HexBoardView extends Control
             $need_dynamic = true;
         }
 
-        // Only redraw the lightweight dynamic layer (~11 moles) for living idle breathing
-        if ($this->_has_any_mole() || $this->_has_any_conflict()) {
+        // Only redraw the lightweight dynamic layer (~11 moles) for living idle breathing & hint pulse
+        if ($this->_has_any_mole() || $this->_has_any_conflict() || $this->hint_stage > 0) {
             $need_dynamic = true;
         }
 
@@ -1241,6 +1681,7 @@ class HexBoardView extends Control
 
     private function _trigger_tap(int $cid): void
     {
+        $this->clear_hint(false);
         /** @var CellState $cur */
         $cur = $this->states[$cid];
         if ($cur === CellState::MOLE || $cur === CellState::WRONG_CROSS) {
@@ -1296,6 +1737,7 @@ class HexBoardView extends Control
             return;
         }
         if ($cur !== $this->drag_target_state) {
+            $this->clear_hint(false);
             $this->current_stroke_undo->append(dict(['cid' => $cid, 'prev' => $cur]));
             $this->states[$cid] = $this->drag_target_state;
             $this->cell_reveal_delay[$cid] = 0.0;
@@ -1317,6 +1759,7 @@ class HexBoardView extends Control
 
     private function _trigger_long_press(int $cid): void
     {
+        $this->clear_hint(false);
         /** @var CellState $cur */
         $cur = $this->states[$cid];
         if ($cur === CellState::WRONG_CROSS) {
@@ -1422,6 +1865,7 @@ class HexBoardView extends Control
         if ($this->undo_stack->is_empty() || $this->is_solved) {
             return false;
         }
+        $this->clear_hint(false);
         /** @var GDArray $changes */
         $changes = $this->undo_stack->pop_back();
         $this->domino_sfx_queue->clear();
@@ -1463,6 +1907,7 @@ class HexBoardView extends Control
         if ($changes->is_empty()) {
             return false;
         }
+        $this->clear_hint(false);
         $this->domino_sfx_queue->clear();
         $this->undo_stack->append($changes);
         $this->sfx_requested->emit('erase_cross', 0.04);
@@ -1932,7 +2377,7 @@ class HexBoardView extends Control
         for ($li = 0; $li < $this->cached_lip_polys->size(); $li++) {
             $lrid = (int) $this->cached_lip_rids[$li] % self::PALETTE->size();
             /** @var Color $lip_col */
-            $lip_col = $this->memo_mode ? $this->cached_dim_lip_cols[$lrid] : $this->cached_lip_cols[$lrid];
+            $lip_col = ($this->memo_mode || $this->hint_stage > 0) ? $this->cached_dim_lip_cols[$lrid] : $this->cached_lip_cols[$lrid];
             $c->draw_colored_polygon($this->cached_lip_polys[$li], $lip_col);
         }
 
@@ -1948,7 +2393,8 @@ class HexBoardView extends Control
             $is_trampled = ($st === CellState::CROSS && (float) $this->cell_reveal_delay[$i] <= 0.0);
             $is_rock = ($st === CellState::WRONG_CROSS);
             $is_memo_hi = ($this->memo_mode && $st === CellState::EMPTY && $i < $this->memo_cells->size() && (bool) $this->memo_cells[$i]);
-            $use_dim = ($this->memo_mode && !$is_memo_hi);
+            $is_hint_lit = ($this->hint_stage > 0) && ($this->hint_focus_set->has($i) || ($this->hint_stage >= 2 && $this->hint_target_set->has($i)));
+            $use_dim = ($this->memo_mode && !$is_memo_hi) || ($this->hint_stage > 0 && !$is_hint_lit);
             if ($is_memo_hi) {
                 $memo_hi_cells->append($i);
             }
@@ -2009,7 +2455,8 @@ class HexBoardView extends Control
             $is_trampled = ($st === CellState::CROSS && (float) $this->cell_reveal_delay[$i] <= 0.0);
             $is_rock = ($st === CellState::WRONG_CROSS);
             $is_memo_hi = ($this->memo_mode && $st === CellState::EMPTY && $i < $this->memo_cells->size() && (bool) $this->memo_cells[$i]);
-            $use_dim = ($this->memo_mode && !$is_memo_hi);
+            $is_hint_lit = ($this->hint_stage > 0) && ($this->hint_focus_set->has($i) || ($this->hint_stage >= 2 && $this->hint_target_set->has($i)));
+            $use_dim = ($this->memo_mode && !$is_memo_hi) || ($this->hint_stage > 0 && !$is_hint_lit);
 
             if ($is_rock) {
                 if ($this->wrong_flash_cell !== $i || $this->wrong_flash_timer <= 0.0) {
@@ -2337,10 +2784,58 @@ class HexBoardView extends Control
             $c->draw_set_transform($draw_pos, $idle_rot, new Vector2(1.0 - $breath, 1.0 + $breath));
             /** @var Rect2 $dst */
             $dst = new Rect2(new Vector2(-$draw_sz * 0.5, -$draw_sz * 0.5), new Vector2($draw_sz, $draw_sz));
-            if ($this->memo_mode) {
+            $mole_dimmed = $this->memo_mode || ($this->hint_stage > 0 && !$this->hint_focus_set->has($i) && !($this->hint_stage >= 2 && $this->hint_target_set->has($i)));
+            if ($mole_dimmed) {
                 $c->draw_texture_rect($tex, $dst, false, new Color(0.84, 0.82, 0.80, 0.92));
             } else {
                 $c->draw_texture_rect($tex, $dst, false);
+            }
+            $c->draw_set_transform(Vector2::ZERO, 0.0, Vector2::ONE);
+        }
+
+        // 2.4. 2-Stage logical hint highlights (follows board rotation seamlessly)
+        if ($this->hint_stage > 0) {
+            $ring_w = maxf(2.6, $h * 0.12);
+            $focus_pulse = 0.72 + 0.24 * sin($this->pulse_time * 3.8);
+            $target_pulse = 0.50 + 0.50 * sin($this->pulse_time * 6.2);
+            $c->draw_set_transform($this->cached_origin, $this->board_angle, Vector2::ONE);
+
+            // Stage 1 & 2: crisp white outline on reasoning cells
+            /** @var Color $focus_ring_col */
+            $focus_ring_col = new Color(1.0, 1.0, 1.0, ($this->hint_stage === 1) ? $focus_pulse : 0.86);
+            /** @var Color $focus_glow_col */
+            $focus_glow_col = new Color(1.0, 1.0, 1.0, ($this->hint_stage === 1) ? (0.14 * $focus_pulse) : 0.08);
+            foreach ($this->hint_outline_cells as $ocid_var) {
+                $ocid = (int) $ocid_var;
+                if ($ocid >= 0 && $ocid < $this->cached_memo_ring_polys->size()) {
+                    if ($this->hint_stage >= 2 && $this->hint_target_set->has($ocid)) {
+                        continue;
+                    }
+                    $c->draw_colored_polygon($this->cached_fill_polys[$ocid], $focus_glow_col);
+                    $c->draw_polyline($this->cached_memo_ring_polys[$ocid], $focus_ring_col, $ring_w, true);
+                }
+            }
+
+            // Stage 2: pulsing conclusion cells (gold = mole, orange = cross, red = uncross)
+            if ($this->hint_stage >= 2) {
+                /** @var Color $t_base */
+                $t_base = ($this->hint_target_action === 'mole')
+                    ? new Color('#F5B82E')
+                    : (($this->hint_target_action === 'uncross') ? self::ERROR_COLOR : new Color('#E57E48'));
+                /** @var Color $t_fill */
+                $t_fill = new Color($t_base->r, $t_base->g, $t_base->b, 0.16 + 0.22 * $target_pulse);
+                /** @var Color $t_ring */
+                $t_ring = new Color($t_base->r, $t_base->g, $t_base->b, 0.78 + 0.22 * $target_pulse);
+                /** @var Color $t_inner */
+                $t_inner = new Color(1.0, 1.0, 1.0, 0.70 + 0.28 * $target_pulse);
+                foreach ($this->hint_target_cells as $tcid_var) {
+                    $tcid = (int) $tcid_var;
+                    if ($tcid >= 0 && $tcid < $this->cached_memo_ring_polys->size()) {
+                        $c->draw_colored_polygon($this->cached_fill_polys[$tcid], $t_fill);
+                        $c->draw_polyline($this->cached_memo_ring_polys[$tcid], $t_ring, $ring_w * 1.45, true);
+                        $c->draw_polyline($this->cached_memo_ring_polys[$tcid], $t_inner, maxf(1.6, $ring_w * 0.55), true);
+                    }
+                }
             }
             $c->draw_set_transform(Vector2::ZERO, 0.0, Vector2::ONE);
         }

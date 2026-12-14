@@ -67,6 +67,7 @@ class Main extends Control
     public float $elapsed_time = 0.0;
     public bool $timer_running = false;
     public int $mistakes_this_game = 0;
+    public int $hints_used_this_game = 0;
     public float $autosave_elapsed_accum = 0.0;
     public bool $has_session_for_current_board = false;
     public bool $is_generating = false;
@@ -160,6 +161,10 @@ class Main extends Control
     public GDArray|array $hex_tilt_icons = [];
     public ?Button $memo_btn = null;
     public ?Control $memo_icon = null;
+    public ?Button $hint_btn = null;
+    public ?Control $hint_icon = null;
+    public ?PanelContainer $rule_hint_bar = null;
+    public ?Label $rule_hint_lbl = null;
     public ?PanelContainer $board_card = null;
     public ?Label $op_hint_lbl = null;
     public ?Button $mode_btn = null;
@@ -2305,17 +2310,18 @@ class Main extends Control
         $header->add_child($settings_btn);
         $this->_attach_centered_icon($settings_btn, 'settings', fn(): Color => self::TEXT_DARK, new Vector2(21, 21));
 
-        // Rule Sub-bar
-        $hint_bar = new PanelContainer();
-        $hint_bar->add_theme_stylebox_override('panel', $this->_make_pill_style(self::ACCENT_SOFT, 14, false));
-        $vbox->add_child($hint_bar);
+        // Rule Sub-bar (also displays 2-stage logical hint messages while active)
+        $this->rule_hint_bar = new PanelContainer();
+        $this->rule_hint_bar->add_theme_stylebox_override('panel', $this->_make_pill_style(self::ACCENT_SOFT, 14, false));
+        $vbox->add_child($this->rule_hint_bar);
 
-        $hint_lbl = new Label();
-        $hint_lbl->text = '1色に1匹 ・ 3方向の直線に1匹ずつ';
-        $hint_lbl->horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER;
-        $hint_lbl->add_theme_font_size_override('font_size', 13);
-        $hint_lbl->add_theme_color_override('font_color', self::TEXT_MUTED);
-        $hint_bar->add_child($hint_lbl);
+        $this->rule_hint_lbl = new Label();
+        $this->rule_hint_lbl->text = '1色に1匹 ・ 3方向の直線に1匹ずつ';
+        $this->rule_hint_lbl->horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER;
+        $this->rule_hint_lbl->autowrap_mode = TextServer::AUTOWRAP_WORD_SMART;
+        $this->rule_hint_lbl->add_theme_font_size_override('font_size', 13);
+        $this->rule_hint_lbl->add_theme_color_override('font_color', self::TEXT_MUTED);
+        $this->rule_hint_bar->add_child($this->rule_hint_lbl);
 
         // Progress Mole Indicator
         $ind_center = new CenterContainer();
@@ -2334,7 +2340,7 @@ class Main extends Control
         $vbox->add_child($guide_bar);
 
         $guide_hbox = new HBoxContainer();
-        $guide_hbox->add_theme_constant_override('separation', 12);
+        $guide_hbox->add_theme_constant_override('separation', 10);
         $guide_bar->add_child($guide_hbox);
 
         $guide_lbl = new Label();
@@ -2402,6 +2408,20 @@ class Main extends Control
             return $is_on ? Color::WHITE : self::TEXT_DARK;
         }, new Vector2(20, 20));
 
+        // 2-Stage Logical Hint button (bulb)
+        $this->hint_btn = new Button();
+        $this->hint_btn->text = '';
+        $this->hint_btn->custom_minimum_size = new Vector2(54, 38);
+        $this->hint_btn->focus_mode = Control::FOCUS_NONE;
+        $this->hint_btn->pressed->connect(function (): void {
+            $this->_on_hint_btn_pressed();
+        });
+        $guide_hbox->add_child($this->hint_btn);
+        $this->hint_icon = $this->_attach_centered_icon($this->hint_btn, 'bulb', function (): Color {
+            $is_on = ($this->hex_board_view !== null && $this->hex_board_view->hint_stage > 0);
+            return $is_on ? Color::WHITE : self::TEXT_DARK;
+        }, new Vector2(20, 20));
+
         // Board Card
         $board_outer = new CenterContainer();
         $board_outer->size_flags_vertical = Control::SIZE_EXPAND_FILL;
@@ -2421,6 +2441,7 @@ class Main extends Control
         $this->hex_board_view->puzzle_solved->connect($this->_on_puzzle_solved(...));
         $this->hex_board_view->board_rotation_changed->connect($this->_on_hex_board_rotation_changed(...));
         $this->hex_board_view->memo_mode_changed->connect($this->_on_memo_mode_changed(...));
+        $this->hex_board_view->hint_state_changed->connect($this->_on_hint_state_changed(...));
         $this->hex_board_view->progress_changed->connect($this->_on_board_progress_changed(...));
         $this->hex_board_view->sfx_requested->connect(function (string $sfx_name, float $jitter): void {
             $this->sfx->play($sfx_name, $jitter);
@@ -2430,6 +2451,7 @@ class Main extends Control
         });
         $this->board_card->add_child($this->hex_board_view);
         $this->_refresh_hex_rotation_buttons(0);
+        $this->_on_hint_state_changed(0, '');
 
         // Operation Hint
         $this->op_hint_lbl = new Label();
@@ -2795,7 +2817,7 @@ class Main extends Control
         ) {
             return;
         }
-        if (!$this->has_session_for_current_board && !$this->hex_board_view->has_player_progress() && $this->mistakes_this_game === 0) {
+        if (!$this->has_session_for_current_board && !$this->hex_board_view->has_player_progress() && $this->mistakes_this_game === 0 && $this->hints_used_this_game === 0) {
             return;
         }
 
@@ -2810,6 +2832,7 @@ class Main extends Control
         $payload['daily_key'] = $this->current_daily_key;
         $payload['elapsed_time'] = $this->elapsed_time;
         $payload['mistakes'] = $this->mistakes_this_game;
+        $payload['hints_used'] = $this->hints_used_this_game;
 
         $this->has_session_for_current_board = true;
         $this->autosave_elapsed_accum = 0.0;
@@ -2856,6 +2879,7 @@ class Main extends Control
 
         $this->elapsed_time = maxf(0.0, (float) ($saved['elapsed_time'] ?? 0.0));
         $this->mistakes_this_game = maxi(0, (int) ($saved['mistakes'] ?? 0));
+        $this->hints_used_this_game = maxi(0, (int) ($saved['hints_used'] ?? 0));
         $this->autosave_elapsed_accum = 0.0;
         $this->has_session_for_current_board = true;
         $this->timer_label->text = StatsManager::format_time($this->elapsed_time);
@@ -2866,6 +2890,7 @@ class Main extends Control
         $this->_refresh_memo_ui($this->hex_board_view->memo_mode);
         $this->_refresh_undo_button();
         $this->_refresh_hex_rotation_buttons($this->hex_board_view->rotation_step);
+        $this->_on_hint_state_changed(0, '');
 
         // Sync indicator slots with restored moles/conflicts immediately
         /** @var GDArray $restored_status */
@@ -2898,6 +2923,7 @@ class Main extends Control
         $this->timer_running = false;
         $this->elapsed_time = 0.0;
         $this->mistakes_this_game = 0;
+        $this->hints_used_this_game = 0;
         $this->autosave_elapsed_accum = 0.0;
         $this->has_session_for_current_board = false;
         $this->_refresh_mistake_badge(false);
@@ -2926,13 +2952,90 @@ class Main extends Control
 
     private function _on_board_generated(GDDictionary $puzzle): void
     {
+        $this->hints_used_this_game = 0;
         $this->hex_board_view->setup_board($puzzle);
         $this->_refresh_mistake_badge(false);
         $this->_refresh_auto_x_button();
         $this->_rebuild_indicators((int) $puzzle['size']);
         $this->_refresh_memo_ui(false);
+        $this->_on_hint_state_changed(0, '');
         $this->_refresh_undo_button();
         $this->timer_running = true;
+    }
+
+    private function _on_hint_btn_pressed(): void
+    {
+        if ($this->hex_board_view === null || $this->is_generating || $this->hex_board_view->is_solved) {
+            return;
+        }
+        $stage = $this->hex_board_view->hint_stage;
+        if ($stage === 0) {
+            $hint = $this->hex_board_view->compute_next_hint();
+            if ($hint->is_empty()) {
+                return;
+            }
+            // Rewarded-ad unlock gate: only triggered when unlocking Stage 1 of a hint
+            $this->_request_hint_unlock(function () use ($hint): void {
+                if (
+                    $this->current_screen !== Screen::GAME
+                    || $this->is_generating
+                    || $this->hex_board_view === null
+                    || $this->hex_board_view->is_solved
+                ) {
+                    return;
+                }
+                $this->hints_used_this_game += 1;
+                if ($this->current_mode === GameMode::FREE) {
+                    $this->stats->break_hex_streak($this->current_hex_radius);
+                }
+                $this->hex_board_view->show_hint_stage1($hint);
+                $this->_autosave_current_game();
+            });
+        } elseif ($stage === 1) {
+            // Stage 2 upgrade for the already-unlocked hint is always immediate (no second ad)
+            $this->hex_board_view->advance_hint_to_stage2();
+        } else {
+            $this->hex_board_view->clear_hint(true);
+        }
+    }
+
+    /**
+     * Future rewarded-ad hook for unlocking a Stage 1 logical hint.
+     * When ads are integrated, invoke `$on_unlocked` inside the rewarded callback.
+     */
+    private function _request_hint_unlock(callable $on_unlocked): void
+    {
+        $on_unlocked();
+    }
+
+    private function _on_hint_state_changed(int $stage, string $message): void
+    {
+        if ($this->hint_btn !== null) {
+            /** @var Color $bg */
+            $bg = ($stage === 1) ? new Color('#E8A838') : (($stage >= 2) ? self::ACCENT_ORANGE : self::CARD_COLOR);
+            /** @var Color $border_col */
+            $border_col = ($stage > 0) ? $bg->darkened(0.15) : new Color('#D9CEC2');
+            $this->_style_button($this->hint_btn, $bg, ($stage > 0) ? Color::WHITE : self::TEXT_DARK, 19, $border_col, 2);
+            if ($this->hint_icon !== null) {
+                $this->hint_icon->queue_redraw();
+            }
+        }
+
+        if ($this->rule_hint_bar !== null && $this->rule_hint_lbl !== null) {
+            if ($stage === 0) {
+                $this->rule_hint_bar->add_theme_stylebox_override('panel', $this->_make_pill_style(self::ACCENT_SOFT, 14, false));
+                $this->rule_hint_lbl->text = '1色に1匹 ・ 3方向の直線に1匹ずつ';
+                $this->rule_hint_lbl->add_theme_color_override('font_color', self::TEXT_MUTED);
+            } elseif ($stage === 1) {
+                $this->rule_hint_bar->add_theme_stylebox_override('panel', $this->_make_pill_style(self::CARD_COLOR, 14, false, new Color('#E8A838'), 2));
+                $this->rule_hint_lbl->text = sprintf('%s（もう1回でくわしく）', $message);
+                $this->rule_hint_lbl->add_theme_color_override('font_color', self::TEXT_DARK);
+            } else {
+                $this->rule_hint_bar->add_theme_stylebox_override('panel', $this->_make_pill_style(self::CARD_COLOR, 14, false, self::ACCENT_ORANGE, 2));
+                $this->rule_hint_lbl->text = $message;
+                $this->rule_hint_lbl->add_theme_color_override('font_color', self::TEXT_DARK);
+            }
+        }
     }
 
     private function _on_memo_mode_changed(bool $enabled): void
@@ -3183,11 +3286,11 @@ class Main extends Control
         /** @var GDDictionary<string, mixed> $summary */
         $summary = dict();
         if ($this->current_mode === GameMode::FREE) {
-            $summary = $this->stats->record_hex_clear($this->current_hex_radius, $this->elapsed_time, $this->mistakes_this_game);
+            $summary = $this->stats->record_hex_clear($this->current_hex_radius, $this->elapsed_time, $this->mistakes_this_game, $this->hints_used_this_game);
         } elseif ($this->current_mode === GameMode::STAGE) {
-            $summary = $this->stats->record_stage_clear($this->current_stage_id, $this->elapsed_time, $this->mistakes_this_game);
+            $summary = $this->stats->record_stage_clear($this->current_stage_id, $this->elapsed_time, $this->mistakes_this_game, $this->hints_used_this_game);
         } else {
-            $summary = $this->stats->record_daily_clear($this->current_daily_key, $this->elapsed_time, $this->mistakes_this_game);
+            $summary = $this->stats->record_daily_clear($this->current_daily_key, $this->elapsed_time, $this->mistakes_this_game, $this->hints_used_this_game);
         }
         $awards = self::_get_new_medals($previous_medal_progress, $this->stats->get_medal_progress());
         $summary['medal_notice'] = self::_format_medal_notice($awards);
@@ -3558,28 +3661,32 @@ class Main extends Control
         $d_lbl->horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER;
         $d_lbl->add_theme_font_size_override('font_size', 15);
         $d_lbl->add_theme_color_override('font_color', self::TEXT_DARK);
+        $hint_suffix = ($this->hints_used_this_game > 0) ? sprintf("\nヒント使用: %d回（ノーミス記録対象外）", $this->hints_used_this_game) : '';
         if ($this->current_mode === GameMode::FREE) {
             $d_lbl->text = sprintf(
-                "ミス回数: %d回   ｜   直近10戦平均: %s\n総クリア数: %d回   ｜   ノーミス連続: %d回",
+                "ミス回数: %d回   ｜   直近10戦平均: %s\n総クリア数: %d回   ｜   ノーミス連続: %d回%s",
                 $this->mistakes_this_game,
                 StatsManager::format_time((float) ($summary['avg_recent'] ?? -1.0)),
                 (int) ($summary['clears'] ?? 0),
-                (int) ($summary['streak'] ?? 0)
+                (int) ($summary['streak'] ?? 0),
+                $hint_suffix
             );
         } elseif ($this->current_mode === GameMode::STAGE) {
             $d_lbl->text = sprintf(
-                'ミス回数: %d回   ｜   進捗: %d / %d（★%d）',
+                'ミス回数: %d回   ｜   進捗: %d / %d（★%d）%s',
                 $this->mistakes_this_game,
                 (int) ($summary['cleared_count'] ?? 0),
                 StatsManager::TOTAL_STAGES,
-                (int) ($summary['star_count'] ?? 0)
+                (int) ($summary['star_count'] ?? 0),
+                $hint_suffix
             );
         } else {
             $d_lbl->text = sprintf(
-                "ミス回数: %d回   ｜   連続クリア: %d日\nデイリー累計: %d日クリア",
+                "ミス回数: %d回   ｜   連続クリア: %d日\nデイリー累計: %d日クリア%s",
                 $this->mistakes_this_game,
                 (int) ($summary['daily_streak'] ?? 1),
-                (int) ($summary['total_daily'] ?? 0)
+                (int) ($summary['total_daily'] ?? 0),
+                $hint_suffix
             );
         }
         $detail_panel->add_child($d_lbl);

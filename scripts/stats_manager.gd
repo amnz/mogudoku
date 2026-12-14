@@ -171,7 +171,7 @@ func break_hex_streak(radius: int) -> void:
 		self.save_data()
 
 
-func record_hex_clear(radius: int, elapsed: float, mistakes: int) -> Dictionary:
+func record_hex_clear(radius: int, elapsed: float, mistakes: int, hints_used: int = 0) -> Dictionary:
 	var st: Dictionary = self.get_hex_stats(radius)
 	var prev_best: float = float(st.get("best_time", -1.0))
 	var is_new_best: bool = prev_best < 0.0 or elapsed < prev_best
@@ -186,7 +186,8 @@ func record_hex_clear(radius: int, elapsed: float, mistakes: int) -> Dictionary:
 	st["recent_times"] = recent
 	st["no_mistake_clears"] = _get_hex_no_mistake_clears(st)
 	st["best_streak"] = _get_hex_best_streak(st)
-	if mistakes == 0:
+	var is_clean: bool = mistakes == 0 and hints_used == 0
+	if is_clean:
 		st["no_mistake_clears"] += 1
 		st["no_mistake_streak"] = int(st.get("no_mistake_streak", 0)) + 1
 		if int(st["no_mistake_streak"]) > int(st.get("best_streak", 0)):
@@ -241,7 +242,7 @@ func get_stages_star_count() -> int:
 	return self.data["hex_stages"].values().filter(func(rec: Dictionary) -> bool: return bool(rec.get("no_mistake", false))).size()
 
 
-func record_stage_clear(stage_id: int, elapsed: float, mistakes: int) -> Dictionary:
+func record_stage_clear(stage_id: int, elapsed: float, mistakes: int, hints_used: int = 0) -> Dictionary:
 	var key: String = str(stage_id)
 	var prev_best: float = -1.0
 	var prev_no_mistake: bool = false
@@ -253,10 +254,11 @@ func record_stage_clear(stage_id: int, elapsed: float, mistakes: int) -> Diction
 		clears = int(old.get("clears", 0))
 	var is_new_best: bool = prev_best < 0.0 or elapsed < prev_best
 	var diff: float = elapsed - prev_best if prev_best >= 0.0 else 0.0
+	var is_clean: bool = mistakes == 0 and hints_used == 0
 	self.data["hex_stages"][key] = {
 		"best_time": elapsed if is_new_best else prev_best,
 		"clears": clears + 1,
-		"no_mistake": prev_no_mistake or mistakes == 0
+		"no_mistake": prev_no_mistake or is_clean
 	}
 	self.save_data()
 	return {
@@ -373,7 +375,7 @@ static func _is_daily_no_mistake(record: Dictionary) -> bool:
 	return bool(record.get("no_mistake", int(record.get("mistakes", 1)) == 0))
 
 
-func record_daily_clear(date_key: String, elapsed: float, mistakes: int) -> Dictionary:
+func record_daily_clear(date_key: String, elapsed: float, mistakes: int, hints_used: int = 0) -> Dictionary:
 	var prev_best: float = -1.0
 	var prev_no_mistake: bool = false
 	var was_first_clear: bool = not self.data["hex_daily"].has(date_key)
@@ -383,11 +385,13 @@ func record_daily_clear(date_key: String, elapsed: float, mistakes: int) -> Dict
 		prev_no_mistake = _is_daily_no_mistake(old)
 	var is_new_best: bool = prev_best < 0.0 or elapsed < prev_best
 	var diff: float = elapsed - prev_best if prev_best >= 0.0 else 0.0
-	var best_no_mistake: bool = prev_no_mistake or mistakes == 0
+	var is_clean: bool = mistakes == 0 and hints_used == 0
+	var best_no_mistake: bool = prev_no_mistake or is_clean
 	if is_new_best or best_no_mistake and not prev_no_mistake:
 		self.data["hex_daily"][date_key] = {
 			"time": elapsed if is_new_best else prev_best,
 			"mistakes": 0 if best_no_mistake else mistakes,
+			"hints": 0 if best_no_mistake else hints_used,
 			"no_mistake": best_no_mistake
 		}
 		self.save_data()

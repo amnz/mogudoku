@@ -27,6 +27,7 @@ var daily_launched_from_calendar: bool = false
 var elapsed_time: float = 0.0
 var timer_running: bool = false
 var mistakes_this_game: int = 0
+var hints_used_this_game: int = 0
 var autosave_elapsed_accum: float = 0.0
 var has_session_for_current_board: bool = false
 var is_generating: bool = false
@@ -105,6 +106,10 @@ var hex_tilt_btns: Array[Button] = []
 var hex_tilt_icons: Array[Control] = []
 var memo_btn: Button = null
 var memo_icon: Control = null
+var hint_btn: Button = null
+var hint_icon: Control = null
+var rule_hint_bar: PanelContainer = null
+var rule_hint_lbl: Label = null
 var board_card: PanelContainer = null
 var op_hint_lbl: Label = null
 var mode_btn: Button = null
@@ -1737,15 +1742,16 @@ func _build_game_view() -> void:
 		self._show_settings_modal())
 	header.add_child(settings_btn)
 	self._attach_centered_icon(settings_btn, "settings", func() -> Color: return TEXT_DARK, Vector2(21, 21))
-	var hint_bar: PanelContainer = PanelContainer.new()
-	hint_bar.add_theme_stylebox_override("panel", self._make_pill_style(ACCENT_SOFT, 14, false))
-	vbox.add_child(hint_bar)
-	var hint_lbl: Label = Label.new()
-	hint_lbl.text = "1色に1匹 ・ 3方向の直線に1匹ずつ"
-	hint_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hint_lbl.add_theme_font_size_override("font_size", 13)
-	hint_lbl.add_theme_color_override("font_color", TEXT_MUTED)
-	hint_bar.add_child(hint_lbl)
+	self.rule_hint_bar = PanelContainer.new()
+	self.rule_hint_bar.add_theme_stylebox_override("panel", self._make_pill_style(ACCENT_SOFT, 14, false))
+	vbox.add_child(self.rule_hint_bar)
+	self.rule_hint_lbl = Label.new()
+	self.rule_hint_lbl.text = "1色に1匹 ・ 3方向の直線に1匹ずつ"
+	self.rule_hint_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	self.rule_hint_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	self.rule_hint_lbl.add_theme_font_size_override("font_size", 13)
+	self.rule_hint_lbl.add_theme_color_override("font_color", TEXT_MUTED)
+	self.rule_hint_bar.add_child(self.rule_hint_lbl)
 	var ind_center: CenterContainer = CenterContainer.new()
 	vbox.add_child(ind_center)
 	var ind_panel: PanelContainer = PanelContainer.new()
@@ -1757,7 +1763,7 @@ func _build_game_view() -> void:
 	var guide_bar: CenterContainer = CenterContainer.new()
 	vbox.add_child(guide_bar)
 	var guide_hbox: HBoxContainer = HBoxContainer.new()
-	guide_hbox.add_theme_constant_override("separation", 12)
+	guide_hbox.add_theme_constant_override("separation", 10)
 	guide_bar.add_child(guide_hbox)
 	var guide_lbl: Label = Label.new()
 	guide_lbl.text = "回転"
@@ -1809,6 +1815,16 @@ func _build_game_view() -> void:
 	self.memo_icon = self._attach_centered_icon(self.memo_btn, "pencil", func() -> Color:
 		var is_on: bool = self.hex_board_view != null and self.hex_board_view.memo_mode
 		return Color.WHITE if is_on else TEXT_DARK, Vector2(20, 20))
+	self.hint_btn = Button.new()
+	self.hint_btn.text = ""
+	self.hint_btn.custom_minimum_size = Vector2(54, 38)
+	self.hint_btn.focus_mode = Control.FOCUS_NONE
+	self.hint_btn.pressed.connect(func() -> void:
+		self._on_hint_btn_pressed())
+	guide_hbox.add_child(self.hint_btn)
+	self.hint_icon = self._attach_centered_icon(self.hint_btn, "bulb", func() -> Color:
+		var is_on: bool = self.hex_board_view != null and self.hex_board_view.hint_stage > 0
+		return Color.WHITE if is_on else TEXT_DARK, Vector2(20, 20))
 	var board_outer: CenterContainer = CenterContainer.new()
 	board_outer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	vbox.add_child(board_outer)
@@ -1825,6 +1841,7 @@ func _build_game_view() -> void:
 	self.hex_board_view.puzzle_solved.connect(self._on_puzzle_solved)
 	self.hex_board_view.board_rotation_changed.connect(self._on_hex_board_rotation_changed)
 	self.hex_board_view.memo_mode_changed.connect(self._on_memo_mode_changed)
+	self.hex_board_view.hint_state_changed.connect(self._on_hint_state_changed)
 	self.hex_board_view.progress_changed.connect(self._on_board_progress_changed)
 	self.hex_board_view.sfx_requested.connect(func(sfx_name: String, jitter: float) -> void:
 		self.sfx.play(sfx_name, jitter))
@@ -1832,6 +1849,7 @@ func _build_game_view() -> void:
 		self.sfx.play_pitched(sfx_name, pitch))
 	self.board_card.add_child(self.hex_board_view)
 	self._refresh_hex_rotation_buttons(0)
+	self._on_hint_state_changed(0, "")
 	self.op_hint_lbl = Label.new()
 	self.op_hint_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	self.op_hint_lbl.add_theme_font_size_override("font_size", 12)
@@ -2115,7 +2133,7 @@ func _on_board_progress_changed() -> void:
 func _autosave_current_game() -> void:
 	if self.current_screen != Screen.GAME or self.is_generating or self.hex_board_view == null or self.hex_board_view.is_solved or self.hex_board_view.coords.is_empty():
 		return
-	if not self.has_session_for_current_board and not self.hex_board_view.has_player_progress() and self.mistakes_this_game == 0:
+	if not self.has_session_for_current_board and not self.hex_board_view.has_player_progress() and self.mistakes_this_game == 0 and self.hints_used_this_game == 0:
 		return
 	var payload: Dictionary = self.hex_board_view.export_session_state()
 	payload["mode"] = _mode_to_int(self.current_mode)
@@ -2127,6 +2145,7 @@ func _autosave_current_game() -> void:
 	payload["daily_key"] = self.current_daily_key
 	payload["elapsed_time"] = self.elapsed_time
 	payload["mistakes"] = self.mistakes_this_game
+	payload["hints_used"] = self.hints_used_this_game
 	self.has_session_for_current_board = true
 	self.autosave_elapsed_accum = 0.0
 	self.stats.save_session(payload)
@@ -2164,6 +2183,7 @@ func _resume_saved_session(from_calendar: bool = false, override_calendar_flag: 
 		self.new_board_lbl.text = "やり直す"
 	self.elapsed_time = maxf(0.0, float(saved.get("elapsed_time", 0.0)))
 	self.mistakes_this_game = maxi(0, int(saved.get("mistakes", 0)))
+	self.hints_used_this_game = maxi(0, int(saved.get("hints_used", 0)))
 	self.autosave_elapsed_accum = 0.0
 	self.has_session_for_current_board = true
 	self.timer_label.text = StatsManager.format_time(self.elapsed_time)
@@ -2173,6 +2193,7 @@ func _resume_saved_session(from_calendar: bool = false, override_calendar_flag: 
 	self._refresh_memo_ui(self.hex_board_view.memo_mode)
 	self._refresh_undo_button()
 	self._refresh_hex_rotation_buttons(self.hex_board_view.rotation_step)
+	self._on_hint_state_changed(0, "")
 	var restored_status: Array = []
 	restored_status.resize(self.hex_board_view.num_moles)
 	restored_status.fill(0)
@@ -2196,6 +2217,7 @@ func _launch_hex_generation(radius: int, seed_val: int) -> void:
 	self.timer_running = false
 	self.elapsed_time = 0.0
 	self.mistakes_this_game = 0
+	self.hints_used_this_game = 0
 	self.autosave_elapsed_accum = 0.0
 	self.has_session_for_current_board = false
 	self._refresh_mistake_badge(false)
@@ -2219,13 +2241,63 @@ func _generate_board_sync(radius: int, seed_val: int) -> void:
 
 
 func _on_board_generated(puzzle: Dictionary) -> void:
+	self.hints_used_this_game = 0
 	self.hex_board_view.setup_board(puzzle)
 	self._refresh_mistake_badge(false)
 	self._refresh_auto_x_button()
 	self._rebuild_indicators(int(puzzle["size"]))
 	self._refresh_memo_ui(false)
+	self._on_hint_state_changed(0, "")
 	self._refresh_undo_button()
 	self.timer_running = true
+
+
+func _on_hint_btn_pressed() -> void:
+	if self.hex_board_view == null or self.is_generating or self.hex_board_view.is_solved:
+		return
+	var stage: int = self.hex_board_view.hint_stage
+	if stage == 0:
+		var hint: Dictionary = self.hex_board_view.compute_next_hint()
+		if hint.is_empty():
+			return
+		self._request_hint_unlock(func() -> void:
+			if self.current_screen != Screen.GAME or self.is_generating or self.hex_board_view == null or self.hex_board_view.is_solved:
+				return
+			self.hints_used_this_game += 1
+			if self.current_mode == GameMode.FREE:
+				self.stats.break_hex_streak(self.current_hex_radius)
+			self.hex_board_view.show_hint_stage1(hint)
+			self._autosave_current_game())
+	elif stage == 1:
+		self.hex_board_view.advance_hint_to_stage2()
+	else:
+		self.hex_board_view.clear_hint(true)
+
+
+func _request_hint_unlock(on_unlocked: Callable) -> void:
+	on_unlocked.call()
+
+
+func _on_hint_state_changed(stage: int, message: String) -> void:
+	if self.hint_btn != null:
+		var bg: Color = Color("#E8A838") if stage == 1 else ACCENT_ORANGE if stage >= 2 else CARD_COLOR
+		var border_col: Color = bg.darkened(0.15) if stage > 0 else Color("#D9CEC2")
+		self._style_button(self.hint_btn, bg, Color.WHITE if stage > 0 else TEXT_DARK, 19, border_col, 2)
+		if self.hint_icon != null:
+			self.hint_icon.queue_redraw()
+	if self.rule_hint_bar != null and self.rule_hint_lbl != null:
+		if stage == 0:
+			self.rule_hint_bar.add_theme_stylebox_override("panel", self._make_pill_style(ACCENT_SOFT, 14, false))
+			self.rule_hint_lbl.text = "1色に1匹 ・ 3方向の直線に1匹ずつ"
+			self.rule_hint_lbl.add_theme_color_override("font_color", TEXT_MUTED)
+		elif stage == 1:
+			self.rule_hint_bar.add_theme_stylebox_override("panel", self._make_pill_style(CARD_COLOR, 14, false, Color("#E8A838"), 2))
+			self.rule_hint_lbl.text = "%s（もう1回でくわしく）" % [message]
+			self.rule_hint_lbl.add_theme_color_override("font_color", TEXT_DARK)
+		else:
+			self.rule_hint_bar.add_theme_stylebox_override("panel", self._make_pill_style(CARD_COLOR, 14, false, ACCENT_ORANGE, 2))
+			self.rule_hint_lbl.text = message
+			self.rule_hint_lbl.add_theme_color_override("font_color", TEXT_DARK)
 
 
 func _on_memo_mode_changed(enabled: bool) -> void:
@@ -2411,11 +2483,11 @@ func _on_puzzle_solved() -> void:
 	var previous_medal_progress: Dictionary[String, int] = self.stats.get_medal_progress()
 	var summary: Dictionary = {}
 	if self.current_mode == GameMode.FREE:
-		summary = self.stats.record_hex_clear(self.current_hex_radius, self.elapsed_time, self.mistakes_this_game)
+		summary = self.stats.record_hex_clear(self.current_hex_radius, self.elapsed_time, self.mistakes_this_game, self.hints_used_this_game)
 	elif self.current_mode == GameMode.STAGE:
-		summary = self.stats.record_stage_clear(self.current_stage_id, self.elapsed_time, self.mistakes_this_game)
+		summary = self.stats.record_stage_clear(self.current_stage_id, self.elapsed_time, self.mistakes_this_game, self.hints_used_this_game)
 	else:
-		summary = self.stats.record_daily_clear(self.current_daily_key, self.elapsed_time, self.mistakes_this_game)
+		summary = self.stats.record_daily_clear(self.current_daily_key, self.elapsed_time, self.mistakes_this_game, self.hints_used_this_game)
 	var awards: Array[Dictionary] = _get_new_medals(previous_medal_progress, self.stats.get_medal_progress())
 	summary["medal_notice"] = _format_medal_notice(awards)
 	await self.get_tree().create_timer(0.85).timeout
@@ -2689,12 +2761,13 @@ func _show_clear_modal(summary: Dictionary) -> void:
 	d_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	d_lbl.add_theme_font_size_override("font_size", 15)
 	d_lbl.add_theme_color_override("font_color", TEXT_DARK)
+	var hint_suffix: String = "\nヒント使用: %d回（ノーミス記録対象外）" % [self.hints_used_this_game] if self.hints_used_this_game > 0 else ""
 	if self.current_mode == GameMode.FREE:
-		d_lbl.text = "ミス回数: %d回   ｜   直近10戦平均: %s\n総クリア数: %d回   ｜   ノーミス連続: %d回" % [self.mistakes_this_game, StatsManager.format_time(float(summary.get("avg_recent", -1.0))), int(summary.get("clears", 0)), int(summary.get("streak", 0))]
+		d_lbl.text = "ミス回数: %d回   ｜   直近10戦平均: %s\n総クリア数: %d回   ｜   ノーミス連続: %d回%s" % [self.mistakes_this_game, StatsManager.format_time(float(summary.get("avg_recent", -1.0))), int(summary.get("clears", 0)), int(summary.get("streak", 0)), hint_suffix]
 	elif self.current_mode == GameMode.STAGE:
-		d_lbl.text = "ミス回数: %d回   ｜   進捗: %d / %d（★%d）" % [self.mistakes_this_game, int(summary.get("cleared_count", 0)), StatsManager.TOTAL_STAGES, int(summary.get("star_count", 0))]
+		d_lbl.text = "ミス回数: %d回   ｜   進捗: %d / %d（★%d）%s" % [self.mistakes_this_game, int(summary.get("cleared_count", 0)), StatsManager.TOTAL_STAGES, int(summary.get("star_count", 0)), hint_suffix]
 	else:
-		d_lbl.text = "ミス回数: %d回   ｜   連続クリア: %d日\nデイリー累計: %d日クリア" % [self.mistakes_this_game, int(summary.get("daily_streak", 1)), int(summary.get("total_daily", 0))]
+		d_lbl.text = "ミス回数: %d回   ｜   連続クリア: %d日\nデイリー累計: %d日クリア%s" % [self.mistakes_this_game, int(summary.get("daily_streak", 1)), int(summary.get("total_daily", 0)), hint_suffix]
 	detail_panel.add_child(d_lbl)
 	var medal_notice: String = str(summary.get("medal_notice", ""))
 	if medal_notice != "":
